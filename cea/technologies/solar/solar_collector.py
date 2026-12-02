@@ -765,6 +765,8 @@ def calc_IAM_beam_SC(solar_properties, teta_z_deg, tilt_angle_deg, type_SCpanel,
     # convert to radians
     Sz_rad = np.radians(solar_properties.Sz)  # solar zenith angle
     Az_rad = np.radians(Az)  # solar_properties.Az)  # solar azimuth angle [rad]
+    if latitude_deg >= 0:  # the panel azimuth in the convention of the sun azimuth Az (Duffie & Beckman: south = 0)
+        teta_z_deg = teta_z_deg - 180
     teta_z_rad = radians(teta_z_deg)
     tilt_rad = radians(tilt_angle_deg)
 

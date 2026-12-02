@@ -195,6 +195,8 @@ def calc_pv_generation(sensor_groups, weather_data, date_local, solar_properties
 
         # read panel properties of each group
         teta_z_deg = prop_observers.loc[group, 'surface_azimuth_deg']
+        if latitude >= 0:  # the panel azimuth in the convention of the sun azimuth Az (Duffie & Beckman: south = 0)
+            teta_z_deg = teta_z_deg - 180
         tot_module_area_m2 = prop_observers.loc[group, 'area_installed_module_m2']
         tilt_angle_deg = prop_observers.loc[group, 'B_deg']  # tilt angle of panels
         tilt_rad = radians(tilt_angle_deg) # degree to radians

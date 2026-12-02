@@ -25,3 +25,22 @@ def test_a_column_of_sensors_is_evaluated_elementwise():
     azimuth = calc_surface_azimuth(xdir, ydir, tilt)
     expected = [calc_surface_azimuth(x, y, b) for x, y, b in zip(xdir, ydir, tilt)]
     assert azimuth == pytest.approx(expected)
+
+
+@pytest.mark.parametrize('xdir, ydir, expected', [
+    (0.0, -0.5, 180.0),   # tilted towards south
+    (0.5, 0.0, 90.0),     # east
+    (-0.5, 0.0, 270.0),   # west
+    (0.0, 0.5, 0.0),      # north
+    (0.35, -0.35, 135.0),  # south-east (was swapped with south-west before #4143)
+    (-0.35, -0.35, 225.0),  # south-west
+], ids=['south', 'east', 'west', 'north', 'south-east', 'south-west'])
+def test_azimuth_follows_the_surface_normal(xdir, ydir, expected):
+    tilt = np.degrees(np.arcsin(np.hypot(xdir, ydir)))
+    assert calc_surface_azimuth(xdir, ydir, tilt) == pytest.approx(expected)
+
+
+def test_flat_sensors_face_south():
+    # panels on flat roofs are tilted towards the equator (northern hemisphere): south, not north
+    assert calc_surface_azimuth(0.0, 0.0, 0.0) == pytest.approx(180.0)
+    assert calc_surface_azimuth(0.01, 0.01, 1.0) == pytest.approx(180.0)
