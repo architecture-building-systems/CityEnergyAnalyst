@@ -13,7 +13,7 @@ from shapely import LineString, Point
 from cea.constants import SHAPEFILE_TOLERANCE
 from cea.technologies.constants import TYPE_MAT_DEFAULT, PIPE_DIAMETER_DEFAULT
 
-from cea.technologies.network_layout.graph_utils import gdf_to_nx, normalize_coords
+from cea.technologies.network_layout.graph_utils import normalize_coords
 from cea.technologies.network_layout.plant_node_operations import add_plant_close_to_anchor, get_next_node_name
 from cea.datamanagement.graph_helper import GraphCorrector
 
@@ -106,12 +106,7 @@ def calc_steiner_spanning_tree(crs_projected,
         print("           Mehlhorn does not compute metric closure. Using greedy nearest connection.")
         connection_candidates = 1
 
-    # TODO: Ensure CRS is used properly throughout the function (currently not applied)
-    # read building centroids shapefile into networkx format
-
-    building_nodes_graph = gdf_to_nx(building_centroids_df.to_crs(crs_projected), name="name")
-
-    if potential_network_graph is None or building_nodes_graph is None:
+    if potential_network_graph is None or building_centroids_df is None:
         raise ValueError('Could not read potential network or building centroids shapefiles. '
                          'Please check the files exist and are valid shapefiles.')
 
@@ -126,16 +121,20 @@ def calc_steiner_spanning_tree(crs_projected,
 
     # get the building nodes and coordinates
     # Normalize coordinates to ensure consistent precision (prevents floating-point matching issues)
-    iterator_nodes = building_nodes_graph.nodes
-    terminal_nodes_coordinates = []
-    terminal_nodes_names = []
-    for coordinates, data in iterator_nodes.data():
-        building_name = data['name']
+    terminals = building_centroids_df.to_crs(crs_projected)
+    pointer_coordinates_building_names = {}
+    for building_name, point in zip(terminals['name'], terminals.geometry):
         if building_name in disconnected_building_names:
             print("Building {} is considered to be disconnected and it is not included".format(building_name))
         else:
-            terminal_nodes_coordinates.append(normalize_coords([coordinates])[0])
-            terminal_nodes_names.append(data['name'])
+            coordinate = normalize_coords([point.coords[0]])[0]
+            previous_name = pointer_coordinates_building_names.setdefault(coordinate, building_name)
+            if previous_name != building_name:
+                raise ValueError(f"Thermal network terminals {previous_name} and {building_name} "
+                                 f"share the same connection point {coordinate}.")
+
+    terminal_nodes_coordinates = list(pointer_coordinates_building_names)
+    terminal_nodes_names = list(pointer_coordinates_building_names.values())
 
     # Validate graph is ready for Steiner tree with terminal nodes
     is_ready, message = GraphCorrector.validate_steiner_tree_ready(G, terminal_nodes_coordinates)
@@ -466,8 +465,6 @@ def calc_steiner_spanning_tree(crs_projected,
         mst_edges['weight'] = mst_edges.geometry.length
 
     # POPULATE FIELDS IN NODES
-    pointer_coordinates_building_names = dict(zip(terminal_nodes_coordinates, terminal_nodes_names))
-
     def populate_fields(coordinate):
         if coordinate in terminal_nodes_coordinates:
             return pointer_coordinates_building_names[coordinate]
