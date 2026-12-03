@@ -493,6 +493,24 @@ class TestAugmentNetwork:
             graph.add_edge(line.coords[0], line.coords[-1])
         return user_edges, nodes_out, edges_out, graph
 
+    def test_stacked_buildings_keep_distinct_consumers(self):
+        center = (50.0, -10.0)
+        _, nodes, _, graph = self._augment(
+            self.SQUARE_STREETS,
+            nodes=[('B5087', 'CONSUMER', center), ('NONE', 'NONE', (50.0, 0.0)),
+                   ('NONE', 'PLANT', (100.0, 0.0))],
+            pipes=[[center, (50.0, 0.0)], [(50.0, 0.0), (100.0, 0.0)]],
+            buildings={'B5087': center, 'BV87': center, 'BV88': center},
+        )
+
+        consumers = nodes.loc[nodes['type'].eq('CONSUMER')].set_index('building')
+        assert set(consumers.index) == {'B5087', 'BV87', 'BV88'}
+        coordinates = {point.coords[0] for point in consumers.geometry}
+        assert len(coordinates) == 3
+        assert consumers.geometry['B5087'].coords[0] == center
+        assert coordinates <= set(graph.nodes)
+        assert nx.is_connected(graph)
+
     def test_stray_street_fragments_do_not_block_augmentation(self):
         """Street data with isolated fragments must not make augmentation fail.
 
