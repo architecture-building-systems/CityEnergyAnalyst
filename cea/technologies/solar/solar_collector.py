@@ -94,7 +94,7 @@ def calc_SC(locator, config, type_panel, latitude, longitude, weather_data, date
             sensors_metadata_cat = solar_equations.calc_spacing_custom_angle(sensors_metadata_clean, solar_properties,
                                                                            max_annual_radiation, panel_properties_SC,
                                                                            config.solar.panel_tilt_angle,
-                                                                           max_roof_coverage)
+                                                                           max_roof_coverage, latitude)
             # print('calculating separation for custom tilt angle done')
 
         # group the sensors with the same tilt, surface azimuth, and total radiation
@@ -711,7 +711,7 @@ def calc_IAM_beam_SC(solar_properties, teta_z_deg, tilt_angle_deg, type_SCpanel,
     To calculate Incidence angle modifier for beam radiation.
     :param solar_properties: solar properties
     :type solar_properties: dataframe
-    :param teta_z_deg: panel surface azimuth angle [rad]
+    :param teta_z_deg: panel surface azimuth [degree], north = 0 as in the sensor metadata (converted here)
     :type teta_z_deg: float
     :param tilt_angle_deg: panel tilt angle
     :type tilt_angle_deg: float

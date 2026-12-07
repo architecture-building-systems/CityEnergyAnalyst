@@ -273,7 +273,7 @@ def filter_low_potential(radiation_sensor_path, metadata_csv_path, config):
 # custom rooftop solar panel tilt angle
 
 def calc_spacing_custom_angle(sensors_metadata_clean, solar_properties, max_rad_Whperm2yr, panel_properties,
-                            panel_tilt_angle, roof_coverage):
+                            panel_tilt_angle, roof_coverage, latitude=0.0):
     """
     This function first determines the row spacing and surface azimuth of panels at a custom tilt angle installed at
     each sensor point. Secondly, the installed PV module areas at each sensor point are calculated. Lastly, all the
@@ -307,7 +307,7 @@ def calc_spacing_custom_angle(sensors_metadata_clean, solar_properties, max_rad_
     #. Row spacing: Determine the row spacing by minimizing the shadow according to the solar elevation and azimuth at
        the worst hour of the year. The worst hour is a global variable defined by users.
     #. Surface azimuth (orientation) of panels: If the sensor is on a tilted roof, the orientation of the panel is the
-        same as the roof. Sensors on flat roofs are all south facing.
+        same as the roof. Sensors on flat roofs face the equator.
     """
 
     # calculate panel tilt angle (B) for flat roofs (tilt < 5 degrees), slope roofs and walls.
@@ -325,7 +325,7 @@ def calc_spacing_custom_angle(sensors_metadata_clean, solar_properties, max_rad_
                                                          optimal_spacing_flat_m)
     sensors_metadata_clean['surface_azimuth_deg'] = calc_surface_azimuth(sensors_metadata_clean['Xdir'],
                                                                          sensors_metadata_clean['Ydir'],
-                                                                         sensors_metadata_clean['B_deg'])  # degrees
+                                                                         sensors_metadata_clean['B_deg'], latitude)  # degrees
 
     # calculate the surface area required to install one pv panel on flat roofs with defined tilt angle and array spacing
     if panel_properties['type'] == 'PV':
@@ -388,7 +388,7 @@ def optimal_angle_and_tilt(sensors_metadata_clean, latitude, solar_properties, m
     #. Row spacing: Determine the row spacing by minimizing the shadow according to the solar elevation and azimuth at
        the worst hour of the year. The worst hour is a global variable defined by users.
     #. Surface azimuth (orientation) of panels: If the sensor is on a tilted roof, the orientation of the panel is the
-        same as the roof. Sensors on flat roofs are all south facing.
+        same as the roof. Sensors on flat roofs face the equator.
     """
 
     # calculate panel tilt angle (B) for flat roofs (tilt < 5 degrees), slope roofs and walls.
@@ -408,7 +408,7 @@ def optimal_angle_and_tilt(sensors_metadata_clean, latitude, solar_properties, m
                                                          optimal_spacing_flat_m)
     sensors_metadata_clean['surface_azimuth_deg'] = calc_surface_azimuth(sensors_metadata_clean['Xdir'],
                                                                          sensors_metadata_clean['Ydir'],
-                                                                         sensors_metadata_clean['B_deg'])  # degrees
+                                                                         sensors_metadata_clean['B_deg'], latitude)  # degrees
 
     # calculate the surface area required to install one pv panel on flat roofs with defined tilt angle and array spacing
     if panel_properties['type'] == 'PV':
@@ -608,23 +608,26 @@ def calc_categoriesroof(teta_z, B, GB, Max_Isol):
     return CATteta_z, CATB, CATGB
 
 
-def calc_surface_azimuth(xdir, ydir, B):
+def calc_surface_azimuth(xdir, ydir, B, latitude=0.0):
     """
     Surface azimuth of a sensor from its normal vector: 0/360 degree north, 90 degree east (pvlib convention).
 
     The former asin-based formula swapped south-east and south-west and could turn west into east, and flat sensors
     got 0 (north) although panels on flat roofs are documented as south facing. Flat means a sensor tilt below
-    5 degree, the same rule as the callers use for the panel tilt. Flat panels face south (northern hemisphere).
+    5 degree, the same rule as the callers use for the panel tilt. Flat panels face the equator: south (180) in the
+    northern hemisphere, north (0) in the southern one, which the tilt from optimal_angle_and_tilt assumes.
 
     :param xdir: surface normal vector x in (x,y,z) representing east-west direction
     :param ydir: surface normal vector y in (x,y,z) representing north-south direction
     :param B: panel tilt angle in degree (not needed for the azimuth, kept for the call signature)
+    :param latitude: site latitude in degree, decides the azimuth of flat panels
     :returns surface azimuth: the azimuth of the surface of a solar panel in degree
     """
     xdir = np.asarray(xdir, dtype=float)
     ydir = np.asarray(ydir, dtype=float)
     surface_azimuth = np.degrees(np.arctan2(xdir, ydir)) % 360
-    surface_azimuth = np.where(np.hypot(xdir, ydir) < np.sin(np.radians(5)), 180.0, surface_azimuth)
+    surface_azimuth = np.where(np.hypot(xdir, ydir) < np.sin(np.radians(5)), 180.0 if latitude >= 0 else 0.0,
+                               surface_azimuth)
     if np.ndim(surface_azimuth) == 0:
         return float(surface_azimuth)
     return surface_azimuth  # degree

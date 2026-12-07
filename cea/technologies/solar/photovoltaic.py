@@ -111,7 +111,7 @@ def calc_PV(locator, config, type_PVpanel, latitude, longitude, weather_data, da
             sensors_metadata_cat = solar_equations.calc_spacing_custom_angle(sensors_metadata_clean, solar_properties,
                                                                              max_annual_radiation, panel_properties_PV,
                                                                              config.solar.panel_tilt_angle,
-                                                                             max_roof_coverage)
+                                                                             max_roof_coverage, latitude)
 
         # group the sensors with the same tilt, surface azimuth, and total radiation
         sensor_groups = solar_equations.calc_groups(sensors_rad_clean, sensors_metadata_cat)
