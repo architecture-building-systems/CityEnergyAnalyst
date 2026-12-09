@@ -405,16 +405,17 @@ def calc_absorbed_radiation_PV(I_sol, I_direct, I_diffuse, tilt, Sz, teta, tetae
     teta_r = np.arcsin(np.sin(teta) / n)  # refraction angle in radians
     
     # Calculate beam radiation component
-    kteta_B = np.zeros_like(teta)
-    mask_below_90 = teta < radians(90)
+    # At normal incidence Ta_B / Ta_n tends to 1; the oblique formula is 0/0.
+    kteta_B = np.where(teta == 0, 1.0, 0.0)
+    mask_oblique = (teta > 0) & (teta < radians(90))
     
-    if np.any(mask_below_90):
-        part1 = teta_r + teta
-        part2 = teta_r - teta
-        Ta_B = np.exp((-K * L) / np.cos(teta_r)) * (
+    if np.any(mask_oblique):
+        part1 = teta_r[mask_oblique] + teta[mask_oblique]
+        part2 = teta_r[mask_oblique] - teta[mask_oblique]
+        Ta_B = np.exp((-K * L) / np.cos(teta_r[mask_oblique])) * (
                 1 - 0.5 * ((np.sin(part2) ** 2) / (np.sin(part1) ** 2) + 
                            (np.tan(part2) ** 2) / (np.tan(part1) ** 2)))
-        kteta_B = np.where(mask_below_90, Ta_B / Ta_n, 0)
+        kteta_B[mask_oblique] = Ta_B / Ta_n
 
     # incidence angle modifier for diffuse radiation
     teta_r_d = np.arcsin(np.sin(tetaed) / n)  # refraction angle for diffuse radiation
