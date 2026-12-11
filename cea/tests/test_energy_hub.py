@@ -262,6 +262,11 @@ def test_tank_size_and_daily_readings_keep_the_charge_and_tap_boundaries(scenari
     annual = energy_hub(locator, config, ['A'])['graphs'][0]
     tank = next(n for n in annual['nodes'] if n['id'] == 'dhw-storage')
     assert tank['V_tank_m3'] == .25 and tank['size_file'].endswith('/occupancy/A.csv')
+    # An analysis saves no tank size, so it does not borrow today's.
+    locator.write_analysis_configuration('run', {'buildings': {'A': load_supply_configuration('A', locator, config)}})
+    csv(locator.get_final_energy_building_file('A', 'run'), [{'date': dates[0], 'Qww_sys_kWh': 3.}])
+    saved = next(n for n in energy_hub(locator, config, ['A'], 'run')['graphs'][0]['nodes'] if n['id'] == 'dhw-storage')
+    assert 'V_tank_m3' not in saved
     daily = energy_hub(locator, config, ['A'], day=2)['graphs'][0]
     charge, = [e['meter'] for e in daily['edges'] if e['target'] == 'dhw-storage']
     taps, = [e['meter'] for e in daily['edges'] if e['source'] == 'dhw-storage']
@@ -358,7 +363,7 @@ def test_chp_output_and_cooling_tower_share_only_attributable_meters(scenario):
     systems = {
         'space_heating': {'scale': 'BUILDING', 'primary_component': chp, 'carrier': 'NATURALGAS', 'assembly_code': 'CHP'},
         'space_cooling': {'scale': 'BUILDING', 'primary_component': 'CH2', 'tertiary_component': 'CT1',
-                          'carrier': 'GRID', 'assembly_code': 'cooling'},
+                          'carrier': 'GRID', 'assembly_code': 'cooling', 'efficiency': 4},
         'hot_water': {'scale': 'BUILDING', 'primary_component': 'HP1', 'carrier': 'GRID', 'assembly_code': 'hp'},
     }
     locator.write_analysis_configuration('coupled', {'buildings': {'A': systems}})
@@ -377,9 +382,9 @@ def test_chp_output_and_cooling_tower_share_only_attributable_meters(scenario):
     condenser, = [e for e in graph['edges'] if e['carrier'] == 'condenser heat']
     assert (condenser['colour'], condenser['family'], condenser['flow_label']) == (
         COLOURS_TO_RGB['grey_light'], 'Heat rejection', 'Heat rejection')
-    # CEA's heat rejection balance for an electric chiller: cooling load plus its electricity.
-    assert condenser['meter']['values'] == [38] and condenser['meter']['calculated']
-    assert condenser['meter']['formula'] == 'Qcs_sys_kWh + Qcs_sys_GRID_kWh'
+    # Cooling load plus the chiller's own electricity; the purchase (8) also holds the tower fan.
+    assert condenser['meter']['values'] == [37.5] and condenser['meter']['calculated']
+    assert condenser['meter']['source_columns'] == ['Qcs_sys_kWh']
     nodes = {n['id']: n for n in graph['nodes']}
     chiller, = nodes['space_cooling:primary']['ratings']
     assert (chiller['column'], chiller['label'], chiller['format'], chiller['unit']) == (

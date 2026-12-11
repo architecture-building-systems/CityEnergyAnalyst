@@ -695,24 +695,21 @@ def _tank_balance(hub: Hub, datasets: Datasets) -> None:
 
 
 def _condenser_heat(hub: Hub, datasets: Datasets) -> None:
-    """Chiller condenser heat as CEA's heat rejection defines it: cooling load plus electricity.
+    """Heat the chiller rejects into the cooling tower: cooling load plus chiller electricity.
 
-    Same balance as ``cea.analysis.heat.heat_rejection`` for an electric chiller; the cooling
-    tower then rejects it with its own fan power. Final Energy publishes the electricity of the
-    chiller and tower together, so that is the electricity this balance uses, as CEA does.
+    Final Energy publishes the chiller and tower fan electricity together, so the chiller's part
+    is taken as its cooling load divided by its COP, as Final Energy calculates it. The tower fan
+    is a separate input and is not part of this heat.
     """
     data = datasets.get('final')
-    if not data:
-        return
-    columns = data['values']
-    purchase = next((e for e in hub.edges if e['target'] == 'cooling-supply'), None)
-    if (not purchase or purchase['carrier'] != hub.selection.electricity
-            or not {purchase['column'], 'Qcs_sys_kWh'} <= set(columns)):
+    chiller = hub.nodes.get('space_cooling:primary') or {}
+    cop = chiller.get('efficiency')
+    if not data or 'Qcs_sys_kWh' not in data['values'] or not cop:
         return
     for edge in hub.edges:
         if edge['carrier'] == 'condenser heat':
-            _calculated_meter(edge, data, columns['Qcs_sys_kWh'] + columns[purchase['column']],
-                              ['Qcs_sys_kWh', purchase['column']], f"Qcs_sys_kWh + {purchase['column']}")
+            _calculated_meter(edge, data, data['values']['Qcs_sys_kWh'] * (1 + 1 / cop), ['Qcs_sys_kWh'],
+                              f'Qcs_sys_kWh × (1 + 1 / COP), COP = {cop:g}')
 
 
 def energy_hub(locator: InputLocator, config: Configuration, buildings: Iterable[str] = (),
@@ -847,8 +844,9 @@ def _building_hubs(selection: Selection, config: Configuration, buildings: Itera
             kind: info for kind, info in connections.items() if name in phase_buildings.get(kind, set())
         }
         _graph(hub, row, systems, membership)
-        if annual and 'dhw-storage' in hub.nodes:
-            # Demand uses one hour of peak draw from the building's occupancy schedule.
+        if annual and not hub.historical and 'dhw-storage' in hub.nodes:
+            # Demand uses one hour of peak draw from the building's occupancy schedule. An analysis
+            # saves no tank size, and today's schedule may not be the one it used.
             schedule = _read_result(locator, locator.get_occupancy_model_file(name), {'Vww_lph'})
             if schedule and schedule['year'] and 'Vww_lph' in schedule['values']:
                 draw = schedule['values']['Vww_lph']
