@@ -700,15 +700,16 @@ def _condenser_heat(hub: Hub, datasets: Datasets) -> None:
 
     Formula
     -------
-    Q_cond = Q_cs × (1 + 1 / COP)
+    Q_cond = Q_cs × (1 + 1 / COP_c)
 
-    where Q_cs is the cooling load ``Qcs_sys_kWh`` [kWh] and Q_cs / COP is the chiller
-    electricity [kWh], as Final Energy calculates it.
+    where Q_cs is the cooling load ``Qcs_sys_kWh`` [kWh], COP_c is the chiller's cooling COP
+    (``min_eff_rating``, W_th/W_el) [-], and Q_cs / COP_c is the chiller electricity [kWh], as
+    Final Energy calculates it.
 
     Parameters
     ----------
     hub : Hub
-        The building graph. Its chiller node gives COP [-].
+        The building graph. Its chiller node gives COP_c [-].
     datasets : Datasets
         Hourly results. ``datasets['final']`` gives Q_cs [kWh] for each hour.
 
@@ -730,7 +731,7 @@ def _condenser_heat(hub: Hub, datasets: Datasets) -> None:
     for edge in hub.edges:
         if edge['carrier'] == 'condenser heat':
             _calculated_meter(edge, data, data['values']['Qcs_sys_kWh'] * (1 + 1 / cop), ['Qcs_sys_kWh'],
-                              f'Qcs_sys_kWh × (1 + 1 / COP), COP = {cop:g}')
+                              f'Qcs_sys_kWh × (1 + 1 / COP_c), COP_c = {cop:g}')
 
 
 def energy_hub(locator: InputLocator, config: Configuration, buildings: Iterable[str] = (),
