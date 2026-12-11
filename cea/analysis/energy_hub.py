@@ -695,11 +695,32 @@ def _tank_balance(hub: Hub, datasets: Datasets) -> None:
 
 
 def _condenser_heat(hub: Hub, datasets: Datasets) -> None:
-    """Heat the chiller rejects into the cooling tower: cooling load plus chiller electricity.
+    """
+    Calculate the heat a chiller rejects into its cooling tower.
 
-    Final Energy publishes the chiller and tower fan electricity together, so the chiller's part
-    is taken as its cooling load divided by its COP, as Final Energy calculates it. The tower fan
-    is a separate input and is not part of this heat.
+    Formula
+    -------
+    Q_cond = Q_cs × (1 + 1 / COP)
+
+    where Q_cs is the cooling load ``Qcs_sys_kWh`` [kWh] and Q_cs / COP is the chiller
+    electricity [kWh], as Final Energy calculates it.
+
+    Parameters
+    ----------
+    hub : Hub
+        The building graph. Its chiller node gives COP [-].
+    datasets : Datasets
+        Hourly results. ``datasets['final']`` gives Q_cs [kWh] for each hour.
+
+    Returns
+    -------
+    None
+        Sets the meter of each condenser heat edge to Q_cond [kWh], hourly or annual.
+
+    Notes
+    -----
+    Final Energy publishes the chiller and tower fan electricity together, so the chiller's
+    part is derived from its COP. The tower fan is a separate input and is not part of Q_cond.
     """
     data = datasets.get('final')
     chiller = hub.nodes.get('space_cooling:primary') or {}
