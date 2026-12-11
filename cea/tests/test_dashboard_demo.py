@@ -588,7 +588,7 @@ def test_demo_sub_app_has_no_suspicious_named_routes():
     it only excludes by verb or by an already-known path.
 
     A match means a route was added to one of the wrapped routers (inputs,
-    map_layers, canvas, reports, tools, kpis, pathways) and nothing excluded it
+    map_layers, canvas, reports, tools, kpis, energy-hub, pathways) and nothing excluded it
     from the demo mount. Review it and either exclude it via the relevant
     _filter_routes call above, or - if it's genuinely cheap and safe for an
     anonymous caller - rename it or narrow this keyword list with a comment
@@ -631,6 +631,7 @@ _EXPECTED_DEMO_ROUTES = {
     ("GET", "/scenarios/{demo_id}/inputs/databases"),
     ("GET", "/scenarios/{demo_id}/inputs/databases/check"),
     ("GET", "/scenarios/{demo_id}/inputs/geojson/{kind}"),
+    ("GET", "/scenarios/{demo_id}/energy-hub/"),
     ("GET", "/scenarios/{demo_id}/kpis/"),
     ("GET", "/scenarios/{demo_id}/kpis/registry"),
     ("GET", "/scenarios/{demo_id}/kpis/{kpi_id}/parameters"),
@@ -689,7 +690,7 @@ def test_demo_sub_app_route_inventory_matches_snapshot():
         f"  No longer reachable (remove from here if intended): {sorted(removed)}\n"
         "If this is a deliberate change, update _EXPECTED_DEMO_ROUTES above to "
         "match. If it's not - a new route in one of the wrapped routers (inputs, "
-        "map_layers, canvas, reports, tools, kpis, pathways) became reachable "
+        "map_layers, canvas, reports, tools, kpis, energy-hub, pathways) became reachable "
         "unintentionally - exclude it via the relevant _filter_routes call in "
         "demo.py instead."
     )
