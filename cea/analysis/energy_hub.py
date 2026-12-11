@@ -223,7 +223,6 @@ class Selection:
     fuels: set[str]
     network: str | None = None
     whatif_name: str | None = None
-    phasing_plan: str | None = None
     day: int | None = None
 
 
@@ -492,9 +491,12 @@ def _graph(hub: Hub, row: dict[str, Any], systems: dict[str, Any], connections: 
     _solar(hub, systems.get('solar'), hot_water.get('scale') == 'BUILDING' and hot_water.get('type') == 'SC')
 
 
-def _network_context(locator: InputLocator, network_name: str | None, whatif_name: str | None,
-                     phasing_plan: str | None
-                     ) -> tuple[str | None, dict[str, Any], list[str], dict[str, set[str]]]:
+def _network_context(locator: InputLocator, network_name: str | None) -> tuple[str | None, dict[str, Any]]:
+    """The selected network and its connectivity.
+
+    Each phase of a phasing plan is a network of its own, and CEA copies its results into the
+    plan, so selecting a phase's network reads the same results as Final Energy does.
+    """
     # Only a folder name from the scenario, never a path.
     known = _names(_scenario_path(locator, locator.get_thermal_network_folder()))
     network = network_name if network_name in known and locator.find_network_connectivity_file(network_name) else None
@@ -503,22 +505,7 @@ def _network_context(locator: InputLocator, network_name: str | None, whatif_nam
     if connectivity:
         _scenario_path(locator, connectivity)
         connections = (locator.read_network_connectivity(network) or {}).get('networks', {})
-    # CEA names a phase folder for the network simulated in that phase.
-    plans: list[str] = []
-    phase_buildings: dict[str, set[str]] = {}
-    if network and not whatif_name:
-        plans = [plan for plan in _names(_scenario_path(locator, locator.get_thermal_network_phasing_plans_folder()))
-                 if any(_scenario_path(locator, locator.get_thermal_network_phase_nodes_shapefile(kind, plan, network)).is_file()
-                        for kind in connections.keys() & {'DH', 'DC'})]
-    if phasing_plan:
-        if phasing_plan not in plans:
-            raise KeyError('Unknown plan for this network phase.')
-        for kind in connections.keys() & {'DH', 'DC'}:
-            path = _scenario_path(locator, locator.get_thermal_network_phase_nodes_shapefile(kind, phasing_plan, network))
-            if path.is_file():
-                nodes = gpd.read_file(path, columns=['building'], ignore_geometry=True)
-                phase_buildings[kind] = set(nodes['building'].dropna())
-    return network, connections, plans, phase_buildings
+    return network, connections
 
 
 def _final_energy(hub: Hub, config: Configuration) -> Result | None:
@@ -560,8 +547,7 @@ def _final_energy(hub: Hub, config: Configuration) -> Result | None:
 def _results(hub: Hub, config: Configuration, membership: dict[str, Any]) -> Datasets:
     """Every graph reads Demand, Final Energy and its substations; only the source of Final Energy differs."""
     selection = hub.selection
-    locator, whatif_name, network, phasing_plan = (selection.locator, selection.whatif_name, selection.network,
-                                                   selection.phasing_plan)
+    locator, whatif_name, network = selection.locator, selection.whatif_name, selection.network
     if whatif_name and not hub.historical:
         return {}  # A file without its building configuration cannot establish device attribution.
     files = {'demand': locator.get_demand_results_file(hub.name)}
@@ -569,8 +555,7 @@ def _results(hub: Hub, config: Configuration, membership: dict[str, Any]) -> Dat
         files['final'] = locator.get_final_energy_building_file(hub.name, whatif_name)
     if network:
         for kind in membership.keys() & {'DH', 'DC'}:
-            files[kind] = (locator.get_thermal_network_phasing_substation_results_file(hub.name, kind, phasing_plan, network)
-                           if phasing_plan else locator.get_thermal_network_substation_results_file(hub.name, kind, network))
+            files[kind] = locator.get_thermal_network_substation_results_file(hub.name, kind, network)
     items = [*hub.nodes.values(), *hub.edges]
     columns = {item['column'] for item in items if item.get('column')}
     columns |= {edge['station_column'] for edge in hub.edges if edge.get('station_column') and edge['column']}
@@ -736,7 +721,7 @@ def _condenser_heat(hub: Hub, datasets: Datasets) -> None:
 
 def energy_hub(locator: InputLocator, config: Configuration, buildings: Iterable[str] = (),
                whatif_name: str | None = None, const_type: str | None = None, network_name: str | None = None,
-               phasing_plan: str | None = None, day: int | None = None) -> dict[str, Any]:
+               day: int | None = None) -> dict[str, Any]:
     """Return one graph per building or construction type, with annual meters by default.
 
     ``day`` (1..365) returns hourly series for that simulation day with the annual
@@ -752,7 +737,7 @@ def energy_hub(locator: InputLocator, config: Configuration, buildings: Iterable
     energy_carriers._load_cached_by_path.cache_clear()
     selection = Selection(locator, Supply.from_locator(locator), HVAC.from_locator(locator),
                           Conversion.from_locator(locator), electricity_carrier(locator), combustible_carriers(locator),
-                          whatif_name=whatif_name, phasing_plan=phasing_plan, day=day)
+                          whatif_name=whatif_name, day=day)
     if const_type:
         return _archetype_hub(selection, const_type)
     return _building_hubs(selection, config, buildings, network_name)
@@ -766,12 +751,12 @@ def _archetype_hub(selection: Selection, const_type: str) -> dict[str, Any]:
     hub = Hub(const_type, selection)
     row = _lookup(rows, const_type)
     _graph(hub, row, _resolve(hub, row), {})
-    return {'graphs': [hub.finish({})], 'analyses': [], 'networks': [], 'network': None, 'plans': []}
+    return {'graphs': [hub.finish({})], 'analyses': [], 'networks': [], 'network': None}
 
 
 def _building_hubs(selection: Selection, config: Configuration, buildings: Iterable[str],
                    network_name: str | None) -> dict[str, Any]:
-    locator, whatif_name, phasing_plan = selection.locator, selection.whatif_name, selection.phasing_plan
+    locator, whatif_name = selection.locator, selection.whatif_name
     annual = selection.day is None
     names = list(dict.fromkeys(buildings))
     geometry = _scenario_path(locator, locator.get_zone_geometry())
@@ -819,7 +804,7 @@ def _building_hubs(selection: Selection, config: Configuration, buildings: Itera
                         if locator.find_network_connectivity_file(name)]
         if network_name is None:
             network_name = networks[0] if len(networks) == 1 else config.final_energy.network_name
-    network, connections, plans, phase_buildings = _network_context(locator, network_name, whatif_name, phasing_plan)
+    network, connections = _network_context(locator, network_name)
     selection.network = network
     panels = parse_solar_panel_configuration(config) if not whatif_name else {}
     solar_buildings: set[str] = set()
@@ -862,10 +847,7 @@ def _building_hubs(selection: Selection, config: Configuration, buildings: Itera
                 hub.notes.append('No saved supply configuration for this building. Showing current equipment.')
             if not row:
                 hub.notes.append('Building supply and HVAC properties are unavailable.')
-        membership = connections if not phasing_plan else {
-            kind: info for kind, info in connections.items() if name in phase_buildings.get(kind, set())
-        }
-        _graph(hub, row, systems, membership)
+        _graph(hub, row, systems, connections)
         if annual and not hub.historical and 'dhw-storage' in hub.nodes:
             # Demand uses one hour of peak draw from the building's occupancy schedule. An analysis
             # saves no tank size, and today's schedule may not be the one it used.
@@ -874,7 +856,7 @@ def _building_hubs(selection: Selection, config: Configuration, buildings: Itera
                 draw = schedule['values']['Vww_lph']
                 if draw.notna().all() and draw.ge(0).all():
                     hub.nodes['dhw-storage'].update(V_tank_m3=float(draw.max()) / 1000, size_file=schedule['file'])
-        datasets = _results(hub, config, membership)
+        datasets = _results(hub, config, connections)
         _settle(hub, datasets)
         _balances(hub, datasets)
         graph = hub.finish(datasets)
@@ -887,4 +869,4 @@ def _building_hubs(selection: Selection, config: Configuration, buildings: Itera
         elif annual and not any(item['meter'] for item in graph['nodes'] + graph['edges']):
             hub.notes.append('Only hourly results are available for this building.')
         graphs.append(graph)
-    return {'graphs': graphs, 'analyses': analyses, 'networks': networks, 'network': network, 'plans': plans}
+    return {'graphs': graphs, 'analyses': analyses, 'networks': networks, 'network': network}

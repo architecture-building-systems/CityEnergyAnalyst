@@ -6,7 +6,7 @@ A saved Final Energy analysis shows its own results. The current building proper
 Final Energy that CEA calculates from them for the request, so both read the same quantities.
 
 Endpoint:
-  GET /energy-hub/?building=&const_type=&whatif_name=&network_name=&phasing_plan=&day=
+  GET /energy-hub/?building=&const_type=&whatif_name=&network_name=&day=
     Scenario is resolved from X-CEA-* headers. Without ``day`` each meter is the annual total
     of a complete simulation year; with ``day`` each meter carries that day's 24 hourly values.
 """
@@ -112,13 +112,12 @@ class EnergyHubResponse(BaseModel):
     analyses: list[str]
     networks: list[str]
     network: Optional[str] = None
-    plans: list[str]
 
 
 @router.get("/", response_model=EnergyHubResponse, response_model_exclude_none=True)
 def get_energy_hub(scenario: CEAScenario, config: CEAConfig, building: list[str] | None = Query(None),
                    const_type: str | None = None, whatif_name: str | None = None,
-                   network_name: str | None = None, phasing_plan: str | None = None,
+                   network_name: str | None = None,
                    day: int | None = Query(None, ge=1, le=365)):
     """Read a building selection or one saved construction type."""
     from cea.analysis.energy_hub import energy_hub
@@ -126,7 +125,7 @@ def get_energy_hub(scenario: CEAScenario, config: CEAConfig, building: list[str]
     config.scenario = scenario
     locator = cea.inputlocator.InputLocator(scenario, plugins=[])
     try:
-        return energy_hub(locator, config, building or [], whatif_name, const_type, network_name, phasing_plan, day)
+        return energy_hub(locator, config, building or [], whatif_name, const_type, network_name, day)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc.args[0])) from exc
     except ValueError as exc:

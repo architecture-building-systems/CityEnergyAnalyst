@@ -397,7 +397,7 @@ def test_chp_output_and_cooling_tower_share_only_attributable_meters(scenario):
     assert sum(1 for e in graph['edges'] if e['meter']) == 4
 
 
-def test_network_layout_substation_and_phase_are_distinct(scenario):
+def test_network_substation_meters_only_connected_buildings(scenario):
     locator, config, _ = scenario
     heating = pd.read_csv(locator.get_database_assemblies_supply_heating())
     props = pd.read_csv(locator.get_building_supply())
@@ -415,11 +415,3 @@ def test_network_layout_substation_and_phase_are_distinct(scenario):
             [{'date': '2020-01-01 00:00:00', 'Qhs_dh_W': 2500}])
     a, b = deliveries()
     assert a['values'] == [2.5] and a['column'] == 'Qhs_dh_W' and b is None
-    phase_nodes = Path(locator.get_thermal_network_phase_nodes_shapefile('DH', 'staged', 'north'))
-    phase_nodes.parent.mkdir(parents=True)
-    gpd.GeoDataFrame({'building': ['A']}, geometry=[Point(0, 0)], crs=2056).to_file(phase_nodes)
-    assert deliveries(phasing_plan='staged') == [None, None]
-    csv(locator.get_thermal_network_phasing_substation_results_file('A', 'DH', 'staged', 'north'),
-        [{'date': '2020-01-01 00:00:00', 'Qhs_dh_W': 0}])
-    a, b = deliveries(phasing_plan='staged')
-    assert a['values'] == [0] and '/staged/DH/north/' in a['file'] and b is None
