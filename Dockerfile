@@ -1,6 +1,6 @@
 # ---- build: materialise the locked environment ----
 # trixie (glibc 2.41) is required: pixi.lock is solved against glibc 2.39
-FROM ghcr.io/prefix-dev/pixi:0.72.0-trixie-slim AS build
+FROM ghcr.io/prefix-dev/pixi:0.85.0-trixie-slim AS build
 WORKDIR /app
 COPY pyproject.toml pixi.lock ./
 # --locked fails the build if pixi.lock is out of sync with pyproject.toml
