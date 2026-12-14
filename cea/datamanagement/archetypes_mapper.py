@@ -454,7 +454,8 @@ def calculate_average_multiuse(fields, properties_df, occupant_densities, list_u
             people_per_m2 = pd.Series(occupant_densities, dtype=float)
             column_total = use_weighted_sum(properties_db[column] * people_per_m2)
             people_total = use_weighted_sum(people_per_m2)
-            properties_df[column] = (column_total / people_total.where(people_total > 0.0)).fillna(0.0)
+            # 0 when nobody is present; a NaN database value with people present stays NaN
+            properties_df[column] = (column_total / people_total).where(people_total > 0.0, 0.0)
 
         elif column in {'Ea_Wm2', 'El_Wm2', 'Epro_Wm2', 'Qcre_Wm2', 'Ed_Wm2', 'Qhpro_Wm2', 'Qcpro_Wm2'}:
             # floor-area-weighted average: sum(share * value)
