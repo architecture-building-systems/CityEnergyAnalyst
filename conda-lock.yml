@@ -13,10 +13,10 @@
 version: 1
 metadata:
   content_hash:
-    linux-64: 9bf4db0f01145feb3b97b6499761f9f39ceda79d9e55b3db0f4e7afa51c05e7d
-    osx-arm64: 1792fe2592515b4c5462961f74d808a28f427f4ae6586f5e7f34fe694df001cc
-    osx-64: 20e7f876e3b13cf0d8b1fcaeaab7e986e5690c6a3e5905efaa54f61ca7ecfb91
-    win-64: cb313effe41f462bf1a80652bde7ed7d2d567ac60e233af94d16a947c075cfd6
+    linux-64: 227d0b244d953226c6662d335f348b29be5c7db796dcb73dd461d8de10a9b4c6
+    osx-arm64: e1b32e3b0448e7c4de9e99ddd62cc34d79e59b1305cc6b98fe820cffaf7d44ec
+    osx-64: 30a1d5c47e355892f9b154bc86771abdedafe65d27b99b45d90bb08cd9328218
+    win-64: a9fb749437724088c027355e2e4bf09e814dc85a9085b1c8bf02f44f18d61b44
   channels:
   - url: conda-forge
     used_env_vars: []
@@ -7745,7 +7745,6 @@ package:
   manager: conda
   platform: linux-64
   dependencies:
-    __cuda: ''
     __glibc: '>=2.17,<3.0.a0'
     azure-core-cpp: '>=1.16.5,<1.16.6.0a0'
     azure-identity-cpp: '>=1.13.3,<1.13.4.0a0'
@@ -7757,12 +7756,12 @@ package:
     libabseil: '*,>=20260817.0,<20260818.0a0'
     libbrotlidec: '>=1.2.1,<1.3.0a0'
     libbrotlienc: '>=1.2.1,<1.3.0a0'
-    libgcc: '>=14'
+    libgcc: '>=15'
     libgoogle-cloud: '>=3.14.2,<3.15.0a0'
     libgoogle-cloud-storage: '>=3.14.2,<3.15.0a0'
     libopentelemetry-cpp: '>=1.30.0,<1.31.0a0'
     libprotobuf: '>=7.35.1,<7.35.2.0a0'
-    libstdcxx: '>=14'
+    libstdcxx: '>=15'
     libzlib: '>=1.3.2,<2.0a0'
     lz4-c: '>=1.11.1,<1.12.0a0'
     orc: '>=2.3.1,<2.3.2.0a0'
@@ -7770,10 +7769,10 @@ package:
     snappy: '>=1.3.1,<1.4.0a0'
     uriparser: '>=1.0.3,<2.0a0'
     zstd: '>=1.6.0,<1.7.0a0'
-  url: https://conda.anaconda.org/conda-forge/linux-64/libarrow-26.0.1-hae0b346_15_cuda.conda
+  url: https://conda.anaconda.org/conda-forge/linux-64/libarrow-26.0.1-hd5ae28d_15_cpu.conda
   hash:
-    md5: 512bd25fc0342addb77a4adedbdbee65
-    sha256: 8105dc6e179f05f2427ce2cb147375d53f4fb4271c6d337fbdf9935222838990
+    md5: da2f56f02fc39915d36bb13561a0380d
+    sha256: ea673c2cb96db0035bcdcf340458151305ba7f6a6dfad1e45b0eac811f84f6fa
   category: main
   optional: false
 - name: libarrow
@@ -7847,7 +7846,6 @@ package:
   manager: conda
   platform: win-64
   dependencies:
-    __cuda: ''
     azure-core-cpp: '>=1.16.5,<1.16.6.0a0'
     azure-identity-cpp: '>=1.13.3,<1.13.4.0a0'
     azure-storage-blobs-cpp: '>=12.19.1,<12.19.2.0a0'
@@ -7872,10 +7870,10 @@ package:
     vc: '>=14.3,<15'
     vc14_runtime: '>=14.44.35211'
     zstd: '>=1.6.0,<1.7.0a0'
-  url: https://conda.anaconda.org/conda-forge/win-64/libarrow-26.0.1-h9949efe_15_cuda.conda
+  url: https://conda.anaconda.org/conda-forge/win-64/libarrow-26.0.1-haadf04d_15_cpu.conda
   hash:
-    md5: ddd61b053fc8165e9bf3bde062686284
-    sha256: 68349289173c52d92d68a4bdc92c37f8db36e6195a66885727bef506f563fea7
+    md5: 4302bd139fcafcba5f3dfa40fe344231
+    sha256: 8ecd4f273a59201ec7613e0a96fe66b622fee5e20bf9e825dc3b0817869242a2
   category: main
   optional: false
 - name: libarrow-acero
@@ -7886,12 +7884,12 @@ package:
     __glibc: '>=2.17,<3.0.a0'
     libarrow: 26.0.1
     libarrow-compute: 26.0.1
-    libgcc: '>=14'
-    libstdcxx: '>=14'
-  url: https://conda.anaconda.org/conda-forge/linux-64/libarrow-acero-26.0.1-h635bf11_15_cuda.conda
+    libgcc: '>=15'
+    libstdcxx: '>=15'
+  url: https://conda.anaconda.org/conda-forge/linux-64/libarrow-acero-26.0.1-h35cad7b_15_cpu.conda
   hash:
-    md5: 461562a09f2f851c06bb6b8216e96364
-    sha256: bcefc0bec946d773d5a6890738c30a2e78f135f3c3f84939db756afc7e47defc
+    md5: 68c3d35db169c0b44bd74e7438ea45fb
+    sha256: c87321bc2094abdd74509fee93f95680c4d8a579bbd8699ed5ef76e1a5d4f28a
   category: main
   optional: false
 - name: libarrow-acero
@@ -7940,10 +7938,10 @@ package:
     ucrt: '>=10.0.20348.0'
     vc: '>=14.3,<15'
     vc14_runtime: '>=14.44.35211'
-  url: https://conda.anaconda.org/conda-forge/win-64/libarrow-acero-26.0.1-h2686a9f_15_cuda.conda
+  url: https://conda.anaconda.org/conda-forge/win-64/libarrow-acero-26.0.1-h2686a9f_15_cpu.conda
   hash:
-    md5: 4c54333892e6e6a8118b359805e5d459
-    sha256: 370785d0e8ef1cd3817d69f51955cdda4925ed396acc06071eafad2e1921f161
+    md5: ea2c30a3cba54e90d2e6302dfb4c1368
+    sha256: 80e5df2dcdda4f331f121c3a6a3b6204597b5e8c7453f89a896d472947980d92
   category: main
   optional: false
 - name: libarrow-compute
@@ -7953,15 +7951,15 @@ package:
   dependencies:
     __glibc: '>=2.17,<3.0.a0'
     libarrow: 26.0.1
-    libgcc: '>=14'
+    libgcc: '>=15'
     libre2-11: '>=2025.11.5'
-    libstdcxx: '>=14'
+    libstdcxx: '>=15'
     libutf8proc: '>=2.12.0,<2.13.0a0'
     re2: ''
-  url: https://conda.anaconda.org/conda-forge/linux-64/libarrow-compute-26.0.1-hb10b899_15_cuda.conda
+  url: https://conda.anaconda.org/conda-forge/linux-64/libarrow-compute-26.0.1-hc9b89cc_15_cpu.conda
   hash:
-    md5: 6b73d3d8b7a5b7f89836005f9127c066
-    sha256: 2bec0f7493f0008bf4630b1130111744fcc2fcb09815be689e4a9a0043b5c96e
+    md5: febf8e6ea9fc5243d769c92c5b9bd319
+    sha256: 394f963aea53860eb92b678df207d6621e9b98ddb07f18a27bad0140cae38aa7
   category: main
   optional: false
 - name: libarrow-compute
@@ -8016,10 +8014,10 @@ package:
     ucrt: '>=10.0.20348.0'
     vc: '>=14.3,<15'
     vc14_runtime: '>=14.44.35211'
-  url: https://conda.anaconda.org/conda-forge/win-64/libarrow-compute-26.0.1-he07c20b_15_cuda.conda
+  url: https://conda.anaconda.org/conda-forge/win-64/libarrow-compute-26.0.1-he07c20b_15_cpu.conda
   hash:
-    md5: 8f1d88b985c1e46c6f4e2486975642dd
-    sha256: 0d35038dd9ffc3f7a4b793cfd7fd550d350995f64064055bc44bc98df5b2d03a
+    md5: 64570c50ebf8179ba4df33d11d6b5949
+    sha256: 755597ca0b8331286fa7f50f677b16376444b189f99d3f4f3107309f248324ce
   category: main
   optional: false
 - name: libarrow-dataset
@@ -8031,13 +8029,13 @@ package:
     libarrow: 26.0.1
     libarrow-acero: 26.0.1
     libarrow-compute: 26.0.1
-    libgcc: '>=14'
+    libgcc: '>=15'
     libparquet: 26.0.1
-    libstdcxx: '>=14'
-  url: https://conda.anaconda.org/conda-forge/linux-64/libarrow-dataset-26.0.1-h635bf11_15_cuda.conda
+    libstdcxx: '>=15'
+  url: https://conda.anaconda.org/conda-forge/linux-64/libarrow-dataset-26.0.1-h35cad7b_15_cpu.conda
   hash:
-    md5: a943bc1fe2b6ac7e9b77d8e6e2d3fe68
-    sha256: c73a8a87a07cd8dfe8bad06646e98f861b1e1ae0d9de1787657238df3eab26b0
+    md5: 7c311f179c989a47ae8b86a98d282b00
+    sha256: cd6ded287f96784b77e909289074a855287528f5c3eda2e7be842f52c1dd9a2a
   category: main
   optional: false
 - name: libarrow-dataset
@@ -8092,10 +8090,10 @@ package:
     ucrt: '>=10.0.20348.0'
     vc: '>=14.3,<15'
     vc14_runtime: '>=14.44.35211'
-  url: https://conda.anaconda.org/conda-forge/win-64/libarrow-dataset-26.0.1-h2686a9f_15_cuda.conda
+  url: https://conda.anaconda.org/conda-forge/win-64/libarrow-dataset-26.0.1-h2686a9f_15_cpu.conda
   hash:
-    md5: c8c9600ecc04ea06ae5937d5a319b421
-    sha256: 6bc4f260e0db1d1b6e71c3202b7b7b07929ad4ac42e7f531b88d9c2bfd9dd2b3
+    md5: 1cc23809db96790a2db53444acf52df0
+    sha256: 8132303cffa44c11355e0f60077cf7c6b3c673dc751d675d66011040aa67b964
   category: main
   optional: false
 - name: libarrow-s3
@@ -8107,12 +8105,12 @@ package:
     aws-crt-cpp: '>=0.43.9,<0.43.10.0a0'
     aws-sdk-cpp: '>=1.11.931,<1.11.932.0a0'
     libarrow: 26.0.1
-    libgcc: '>=14'
-    libstdcxx: '>=14'
-  url: https://conda.anaconda.org/conda-forge/linux-64/libarrow-s3-26.0.1-hddc45cf_15_cuda.conda
+    libgcc: '>=15'
+    libstdcxx: '>=15'
+  url: https://conda.anaconda.org/conda-forge/linux-64/libarrow-s3-26.0.1-h907f7bc_15_cpu.conda
   hash:
-    md5: 92bf7fbecaa47a8975b411fb5d1f62ec
-    sha256: 8b5328cb6aa15e7935ea9b6c6d1021c766c2977f397275583f4fc89a43397614
+    md5: 15f0b53b4e877470ac0d67369498c928
+    sha256: 5edf94c99b51fb54e56289f369c4c7bba68aa755eafe8e7a74a054a7df113ad8
   category: main
   optional: false
 - name: libarrow-s3
@@ -8126,10 +8124,10 @@ package:
     ucrt: '>=10.0.20348.0'
     vc: '>=14.3,<15'
     vc14_runtime: '>=14.44.35211'
-  url: https://conda.anaconda.org/conda-forge/win-64/libarrow-s3-26.0.1-hf6ead97_15_cuda.conda
+  url: https://conda.anaconda.org/conda-forge/win-64/libarrow-s3-26.0.1-hf6ead97_15_cpu.conda
   hash:
-    md5: 180debfe991f5f35888959d4cf71b441
-    sha256: e50a92e01430f5b9db67b030a1dbfee95b9226ff143f85a0f4391f0ee7b840fd
+    md5: 0ff18db897804e4b73dbc9c4d7d2c8d2
+    sha256: 591099025984f2a4a9bee44b3822c67bf9d3b291661cf61b6947ec2ba3dd34dc
   category: main
   optional: false
 - name: libarrow-substrait
@@ -8142,13 +8140,13 @@ package:
     libarrow: 26.0.1
     libarrow-acero: 26.0.1
     libarrow-dataset: 26.0.1
-    libgcc: '>=14'
+    libgcc: '>=15'
     libprotobuf: '>=7.35.1,<7.35.2.0a0'
-    libstdcxx: '>=14'
-  url: https://conda.anaconda.org/conda-forge/linux-64/libarrow-substrait-26.0.1-h1f996ad_15_cuda.conda
+    libstdcxx: '>=15'
+  url: https://conda.anaconda.org/conda-forge/linux-64/libarrow-substrait-26.0.1-hbad6200_15_cpu.conda
   hash:
-    md5: d181bd8ea0ac12ee0e090eea5a079510
-    sha256: 11b18916bca705d9969f92685df40b2fba06e137dc1a1de4769305a9503ff903
+    md5: c8cafa163c8481f73db790bfbb80eebb
+    sha256: 2303e30a9cfb0162c1de2b35c157c73496019ebbf328feb02faac3f63f5eaea0
   category: main
   optional: false
 - name: libarrow-substrait
@@ -8200,10 +8198,10 @@ package:
     ucrt: '>=10.0.20348.0'
     vc: '>=14.3,<15'
     vc14_runtime: '>=14.44.35211'
-  url: https://conda.anaconda.org/conda-forge/win-64/libarrow-substrait-26.0.1-h26e6e52_15_cuda.conda
+  url: https://conda.anaconda.org/conda-forge/win-64/libarrow-substrait-26.0.1-h26e6e52_15_cpu.conda
   hash:
-    md5: 3cb4a5f5953f527e7d26028d01704d3f
-    sha256: 48f84e196183600ada9305c594e9f61b6763534240fdfef4a1565adac93c4700
+    md5: 6379d27f3e7009bc9caf629aa203e76e
+    sha256: 88dfaabeb61f91d5ec40bb37e8d1f443306e1a0c47086d81aa5ffed654dbbeeb
   category: main
   optional: false
 - name: libblas
@@ -10679,15 +10677,15 @@ package:
   dependencies:
     __glibc: '>=2.17,<3.0.a0'
     libarrow: 26.0.1
-    libgcc: '>=14'
-    libstdcxx: '>=14'
+    libgcc: '>=15'
+    libstdcxx: '>=15'
     libthrift: '>=0.25.0,<0.25.1.0a0'
     openssl: '>=3.5.10,<4.0a0'
     simdjson: '>=5.4.1,<5.5.0a0'
-  url: https://conda.anaconda.org/conda-forge/linux-64/libparquet-26.0.1-h7d3362e_15_cuda.conda
+  url: https://conda.anaconda.org/conda-forge/linux-64/libparquet-26.0.1-h6ec96ef_15_cpu.conda
   hash:
-    md5: b4e014169e088403079b9b92e598ff67
-    sha256: 452f472367219181ee571862d082d3f9542b421232abeb87d31ff62ea6050c4f
+    md5: 78ca39d1096cc8abaa4e1905e86e2090
+    sha256: 2fded95a63022c755a4767cd5caf1f6bb17b6d2baa64d6b57529d338ef5d9643
   category: main
   optional: false
 - name: libparquet
@@ -10740,10 +10738,10 @@ package:
     ucrt: '>=10.0.20348.0'
     vc: '>=14.3,<15'
     vc14_runtime: '>=14.44.35211'
-  url: https://conda.anaconda.org/conda-forge/win-64/libparquet-26.0.1-hebf1afd_15_cuda.conda
+  url: https://conda.anaconda.org/conda-forge/win-64/libparquet-26.0.1-hebf1afd_15_cpu.conda
   hash:
-    md5: cd7291a074b031455767a8447e9c698a
-    sha256: 580ea67fc0fb364337a0145bc3172b0e126064efe3ff5b5ea873a65c2458537a
+    md5: fe0742f09dec1a01eb8ba0b4f31ecf6f
+    sha256: 159262e3b6a07444a3d68136058c8c9cdef2154eabd8ceddcee956a82c75df90
   category: main
   optional: false
 - name: libpciaccess
@@ -14988,58 +14986,6 @@ package:
     sha256: 9503096f2f7929539faf0239649aab63942c7b3cc778a54aee47ae4ac5dc4773
   category: main
   optional: false
-- name: pixi-pycharm
-  version: 0.0.8
-  manager: conda
-  platform: linux-64
-  dependencies:
-    __unix: ''
-    python: '>=3.8'
-  url: https://conda.anaconda.org/conda-forge/noarch/pixi-pycharm-0.0.8-unix_hf108a03_2.conda
-  hash:
-    md5: 3b56ce640f2fdb4ea97f012ef924130e
-    sha256: d61d62c0a7fa6ca17d9463d05a217040c621ca64b70a7afb4640e0ccfd63dec6
-  category: main
-  optional: false
-- name: pixi-pycharm
-  version: 0.0.8
-  manager: conda
-  platform: osx-64
-  dependencies:
-    __unix: ''
-    python: '>=3.8'
-  url: https://conda.anaconda.org/conda-forge/noarch/pixi-pycharm-0.0.8-unix_hf108a03_2.conda
-  hash:
-    md5: 3b56ce640f2fdb4ea97f012ef924130e
-    sha256: d61d62c0a7fa6ca17d9463d05a217040c621ca64b70a7afb4640e0ccfd63dec6
-  category: main
-  optional: false
-- name: pixi-pycharm
-  version: 0.0.8
-  manager: conda
-  platform: osx-arm64
-  dependencies:
-    __unix: ''
-    python: '>=3.8'
-  url: https://conda.anaconda.org/conda-forge/noarch/pixi-pycharm-0.0.8-unix_hf108a03_2.conda
-  hash:
-    md5: 3b56ce640f2fdb4ea97f012ef924130e
-    sha256: d61d62c0a7fa6ca17d9463d05a217040c621ca64b70a7afb4640e0ccfd63dec6
-  category: main
-  optional: false
-- name: pixi-pycharm
-  version: 0.0.8
-  manager: conda
-  platform: win-64
-  dependencies:
-    __win: ''
-    python: '>=3.8'
-  url: https://conda.anaconda.org/conda-forge/noarch/pixi-pycharm-0.0.8-win_hba80fca_2.conda
-  hash:
-    md5: 0104f0457012143077e50809d41f58b4
-    sha256: 21cf141e89e49630ddf1161747844e8ad9532f25bbd0d2d25b97fded8d89e96e
-  category: main
-  optional: false
 - name: pixman
   version: 0.46.4
   manager: conda
@@ -15732,15 +15678,15 @@ package:
     __glibc: '>=2.17,<3.0.a0'
     libarrow: 26.0.1.*
     libarrow-compute: 26.0.1.*
-    libgcc: '>=14'
-    libstdcxx: '>=14'
+    libgcc: '>=15'
+    libstdcxx: '>=15'
     libzlib: '>=1.3.2,<2.0a0'
     python: '>=3.12,<3.13.0a0'
     python_abi: 3.12.*
-  url: https://conda.anaconda.org/conda-forge/linux-64/pyarrow-core-26.0.1-py312hfa4fb80_1_cuda.conda
+  url: https://conda.anaconda.org/conda-forge/linux-64/pyarrow-core-26.0.1-py312hc1c460d_1_cpu.conda
   hash:
-    md5: 64f627f9891172f237e29d06127723f8
-    sha256: 2e07eac6c4ff6f55427670153a84ff19aa8b5c1ca1e8162b3fe4e6abcea25272
+    md5: 5fe41349d2204d9b008be4a792facc12
+    sha256: c1274986a2b504dad32a8c31339aeab0edf5265e5193d5615ccf1a7cc6a716a4
   category: main
   optional: false
 - name: pyarrow-core
@@ -15792,10 +15738,10 @@ package:
     ucrt: '>=10.0.20348.0'
     vc: '>=14.3,<15'
     vc14_runtime: '>=14.44.35211'
-  url: https://conda.anaconda.org/conda-forge/win-64/pyarrow-core-26.0.1-py312h44288b2_1_cuda.conda
+  url: https://conda.anaconda.org/conda-forge/win-64/pyarrow-core-26.0.1-py312hb31d62a_1_cpu.conda
   hash:
-    md5: 798987fbe3dc42b7446728d969ea08bc
-    sha256: e00da4ef06b1a56325648ed252f9c3c120b8a0dab38d58f0f108ef250aeac9d6
+    md5: 5369befb5737569bb6278ec0257fa395
+    sha256: 55fe296a081dcf32870286393a898d948a58706a8d745de592835ee659083f48
   category: main
   optional: false
 - name: pycparser
@@ -19500,64 +19446,6 @@ package:
   hash:
     md5: 8ce0b6bfc873bf2c25b083dd5ee29489
     sha256: f892d267de12e031d887b90ea44718358f3558c052dfbac45b10b6cd4cee6705
-  category: main
-  optional: false
-- name: uv
-  version: 0.13.15
-  manager: conda
-  platform: linux-64
-  dependencies:
-    __glibc: '>=2.17,<3.0.a0'
-    libgcc: '>=15'
-    libstdcxx: '>=15'
-    zstd: '>=1.6.0,<1.7.0a0'
-  url: https://conda.anaconda.org/conda-forge/linux-64/uv-0.13.15-he663f3b_0.conda
-  hash:
-    md5: 15a57274748118de9d8bb2f7a3e6a63e
-    sha256: 07aa11af9631fb87e62ad8c71b1044c77850a38a1c16afdc8bad3df0f8f5271f
-  category: main
-  optional: false
-- name: uv
-  version: 0.13.9
-  manager: conda
-  platform: osx-64
-  dependencies:
-    __osx: '>=11.0'
-    libcxx: '>=21'
-    zstd: '>=1.5.7,<1.6.0a0'
-  url: https://conda.anaconda.org/conda-forge/osx-64/uv-0.13.9-h1933bab_0.conda
-  hash:
-    md5: 8e39171b9d5a4f66882295edfe9a884a
-    sha256: 8e5658605b4d90ef50df84bfeb5deb5be8e94044898844ef08531287084e755d
-  category: main
-  optional: false
-- name: uv
-  version: 0.13.9
-  manager: conda
-  platform: osx-arm64
-  dependencies:
-    __osx: '>=11.0'
-    libcxx: '>=21'
-    zstd: '>=1.5.7,<1.6.0a0'
-  url: https://conda.anaconda.org/conda-forge/osx-arm64/uv-0.13.9-h4dbbf58_0.conda
-  hash:
-    md5: 3d0e6fa0dc9d92c658c42ddb7ab059d1
-    sha256: 1e5655934174dde908aa54347ed3b4a2d83ff590e3327da28b0f6e58cee52d4b
-  category: main
-  optional: false
-- name: uv
-  version: 0.13.15
-  manager: conda
-  platform: win-64
-  dependencies:
-    ucrt: '>=10.0.20348.0'
-    vc: '>=14.3,<15'
-    vc14_runtime: '>=14.44.35211'
-    zstd: '>=1.6.0,<1.7.0a0'
-  url: https://conda.anaconda.org/conda-forge/win-64/uv-0.13.15-hd055ec7_0.conda
-  hash:
-    md5: 3c10c7b18c190cec35c92762050c1bd0
-    sha256: be4fdf81f59babc82cadecb65643e5e687bcd51e59b4c5441f1a3020c600991a
   category: main
   optional: false
 - name: vc
