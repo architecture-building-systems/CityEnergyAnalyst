@@ -396,6 +396,23 @@ def get_prop_architecture(typology_df, architecture_DB):
     return prop_architecture_df
 
 
+def _sum_over_use_slots(properties_df, list_uses, list_var_names, list_var_values, per_use_values):
+    """
+    For every building, sum ``share_i * per_use_values[use_i]`` over its use-type slots (use_type1/use_type1r, ...).
+
+    Slots whose use is not in ``list_uses`` (e.g. 'NONE') contribute 0. A use missing from ``per_use_values`` or
+    holding NaN propagates NaN.
+
+    :param per_use_values: Series (or dict) mapping use type -> value
+    :return: Series indexed like ``properties_df``
+    """
+    total = pd.Series(0.0, index=properties_df.index)
+    for name_col, ratio_col in zip(list_var_names, list_var_values):
+        contribution = properties_df[ratio_col] * properties_df[name_col].map(per_use_values)
+        total += contribution.where(properties_df[name_col].isin(list_uses), 0.0)
+    return total
+
+
 def calculate_average_multiuse(fields, properties_df, occupant_densities, list_uses, properties_db, list_var_names=None,
                                list_var_values=None):
     """
@@ -426,44 +443,30 @@ def calculate_average_multiuse(fields, properties_df, occupant_densities, list_u
     if properties_db.index.name != 'use_type':
         properties_db = properties_db.set_index('use_type')
 
+    def use_weighted_sum(per_use_values):
+        return _sum_over_use_slots(properties_df, list_uses, list_var_names, list_var_values, per_use_values)
+
     for column in fields:
         if column in {'Ve_lsp', 'Qs_Wp', 'X_ghp', 'Vww_ldp', 'Vw_ldp'}:
             # some properties are imported from the Excel files as int instead of float
             properties_df[column] = properties_df[column].astype(float)
-            for building in properties_df.index:
-                column_total = 0
-                people_total = 0
-                for use in list_uses:
-                    for var_name, var_value in zip(list_var_names, list_var_values):
-                        if use in [properties_df[var_name][building]]:
-                            column_total += (properties_df[var_value][building]
-                                             * occupant_densities[use]
-                                             * properties_db[column][use])
-                            people_total += properties_df[var_value][building] * occupant_densities[use]
-                if people_total > 0.0:
-                    properties_df.loc[building, column] = column_total / people_total
-                else:
-                    properties_df.loc[building, column] = 0
+            # occupant-weighted average: sum(share * people/m2 * value) / sum(share * people/m2)
+            people_per_m2 = pd.Series(occupant_densities, dtype=float)
+            column_total = use_weighted_sum(properties_db[column] * people_per_m2)
+            people_total = use_weighted_sum(people_per_m2)
+            properties_df[column] = (column_total / people_total.where(people_total > 0.0)).fillna(0.0)
 
         elif column in {'Ea_Wm2', 'El_Wm2', 'Epro_Wm2', 'Qcre_Wm2', 'Ed_Wm2', 'Qhpro_Wm2', 'Qcpro_Wm2'}:
-            for building in properties_df.index:
-                average = 0.0
-                for use in list_uses:
-                    for var_name, var_value in zip(list_var_names, list_var_values):
-                        if use in [properties_df[var_name][building]]:
-                            average += properties_df[var_value][building] * properties_db[column][use]
-
-                properties_df.loc[building, column] = average
+            # floor-area-weighted average: sum(share * value)
+            properties_df[column] = use_weighted_sum(properties_db[column])
 
         elif column == 'Occ_m2p':
             # Area-weighted harmonic mean: Occ_m2p[average] = 1 / sum_x(fraction[x] / Occ_m2p[x]).
             # Uses with Occ_m2p <= 0 (e.g. PARKING) hold no people and contribute nothing.
-            density_m2p = properties_db[column]
-            people_per_m2 = pd.Series(0.0, index=properties_df.index)
-            for name_col, ratio_col in zip(list_var_names, list_var_values):
-                use_density = properties_df[name_col].where(properties_df[name_col].isin(list_uses)).map(density_m2p)
-                people_per_m2 += (properties_df[ratio_col] / use_density.where(use_density > 0)).fillna(0.0)
-            properties_df[column] = (1 / people_per_m2.where(people_per_m2 > 0)).fillna(0.0)
+            m2p = properties_db[column]
+            people_per_m2 = (1 / m2p.where(m2p > 0)).fillna(0.0)
+            total_people_per_m2 = use_weighted_sum(people_per_m2)
+            properties_df[column] = (1 / total_people_per_m2.where(total_people_per_m2 > 0)).fillna(0.0)
 
     return properties_df
 
