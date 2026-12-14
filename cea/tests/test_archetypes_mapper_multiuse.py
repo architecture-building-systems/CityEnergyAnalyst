@@ -44,6 +44,28 @@ class TestMultiuseOccupantDensity(unittest.TestCase):
         self.assertTrue(pd.isna(result['B2']))
         self.assertEqual(result['B3'], 0.0)
 
+    def test_area_weighted_average(self):
+        db = pd.DataFrame({'use_type': USES, 'El_Wm2': [10.0, 20.0, 30.0, 0.0]})
+        properties_df = pd.DataFrame(
+            [['B1', 'OFFICE', 0.5, 'RETAIL', 0.5, 'NONE', 0.0],
+             ['B2', 'OFFICE', 0.2, 'RETAIL', 0.3, 'PARKING', 0.5]],
+            columns=['name', 'use_type1', 'use_type1r', 'use_type2', 'use_type2r', 'use_type3', 'use_type3r'])
+        properties_df['El_Wm2'] = 0.0
+        result = calculate_average_multiuse(['El_Wm2'], properties_df, {}, USES, db).set_index('name')['El_Wm2']
+        self.assertAlmostEqual(result['B1'], 0.5 * 10 + 0.5 * 20)
+        self.assertAlmostEqual(result['B2'], 0.2 * 10 + 0.3 * 20 + 0.5 * 0)
+
+    def test_more_than_three_use_slots(self):
+        # more than 3 '*_USE_R' columns switches to the variable-slot naming (USE_1/USE_1_USE_R, ...)
+        db = pd.DataFrame({'use_type': USES, 'El_Wm2': [10.0, 20.0, 30.0, 0.0]})
+        properties_df = pd.DataFrame(
+            [['B1', 'OFFICE', 0.1, 'RETAIL', 0.2, 'RESTAURANT', 0.3, 'PARKING', 0.4]],
+            columns=['name', 'USE_1', 'USE_1_USE_R', 'USE_2', 'USE_2_USE_R',
+                     'USE_3', 'USE_3_USE_R', 'USE_4', 'USE_4_USE_R'])
+        properties_df['El_Wm2'] = 0.0
+        result = calculate_average_multiuse(['El_Wm2'], properties_df, {}, USES, db).set_index('name')['El_Wm2']
+        self.assertAlmostEqual(result['B1'], 0.1 * 10 + 0.2 * 20 + 0.3 * 30 + 0.4 * 0)
+
 
 if __name__ == '__main__':
     unittest.main()
