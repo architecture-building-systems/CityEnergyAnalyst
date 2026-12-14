@@ -455,20 +455,15 @@ def calculate_average_multiuse(fields, properties_df, occupant_densities, list_u
 
                 properties_df.loc[building, column] = average
 
-        elif column in {'Occ_m2p'}:
-            # m2 total / p = 1 / sum_x([m2(x)/m2 total] * [p / m2(x)])
-            # Occ_m2p[average] = 1 / sum_x([fraction[x] / Occ_m2p[x])
-            for building in properties_df.index:
-                average_Occ_pm2 = 0.0
-                for use in list_uses:
-                    for var_name, var_value in zip(list_var_names, list_var_values):
-                        if use in [properties_df[var_name][building]]:
-                            if properties_db[column][use] > 0:
-                                average_Occ_pm2 += properties_df[var_value][building] / properties_db[column][use]
-                if average_Occ_pm2 > 0:
-                    properties_df.loc[building, column] = 1 / average_Occ_pm2
-                else:
-                    properties_df.loc[building, column] = 0
+        elif column == 'Occ_m2p':
+            # Area-weighted harmonic mean: Occ_m2p[average] = 1 / sum_x(fraction[x] / Occ_m2p[x]).
+            # Uses with Occ_m2p <= 0 (e.g. PARKING) hold no people and contribute nothing.
+            density_m2p = properties_db[column]
+            people_per_m2 = pd.Series(0.0, index=properties_df.index)
+            for name_col, ratio_col in zip(list_var_names, list_var_values):
+                use_density = properties_df[name_col].where(properties_df[name_col].isin(list_uses)).map(density_m2p)
+                people_per_m2 += (properties_df[ratio_col] / use_density.where(use_density > 0)).fillna(0.0)
+            properties_df[column] = (1 / people_per_m2.where(people_per_m2 > 0)).fillna(0.0)
 
     return properties_df
 
