@@ -118,3 +118,14 @@ def test_the_record_just_written_survives_the_cap(locator, monkeypatch):
     status.write_kpi(locator.scenario, "a.kpi::older", _record(computed_at="2025-01-01"))
 
     assert _keys(locator) == {"a.kpi::older"}
+
+
+def test_a_malformed_sibling_record_is_pruned_not_fatal(locator):
+    path = locator.get_kpi_status_file()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as handle:
+        handle.write('{"kpis": {"a.kpi::bad": "not a record"}}')
+
+    status.write_kpi(locator.scenario, "a.kpi::new", _record())
+
+    assert _keys(locator) == {"a.kpi::new"}

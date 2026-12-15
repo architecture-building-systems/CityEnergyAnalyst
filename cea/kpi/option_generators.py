@@ -65,7 +65,8 @@ def register(name: str) -> Callable[[GeneratorFn], GeneratorFn]:
         # Inspected once here, so a ``TypeError`` raised inside a generator is
         # never mistaken for a signature mismatch at call time.
         signature = inspect.signature(fn).parameters.values()
-        takes_parameters = len(signature) >= 2 or any(
+        positional = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        takes_parameters = sum(p.kind in positional for p in signature) >= 2 or any(
             p.kind is inspect.Parameter.VAR_POSITIONAL for p in signature
         )
         _GENERATORS[name] = (fn, takes_parameters)

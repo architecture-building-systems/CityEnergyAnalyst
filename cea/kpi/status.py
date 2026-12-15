@@ -211,7 +211,9 @@ def _prune_orphans(kpis: dict[str, Any], written_key: str) -> None:
     siblings = {k: v for k, v in kpis.items() if k.split("::", 1)[0] == base}
 
     for key, record in siblings.items():
-        if key != written_key and record.get("kpi_definition_hash") != definition_hash:
+        if key != written_key and (
+            not isinstance(record, dict) or record.get("kpi_definition_hash") != definition_hash
+        ):
             del kpis[key]
 
     live = [k for k in siblings if k in kpis and k != written_key]

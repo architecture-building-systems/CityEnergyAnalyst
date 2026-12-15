@@ -33,6 +33,19 @@ def test_a_two_argument_generator_gets_the_parameters(locator):
     assert run_generator("two_args", locator, {"plan_name": "p"}) == [{"value": "p", "label": "x"}]
 
 
+def test_keyword_only_and_kwargs_parameters_do_not_count_as_the_context(locator):
+    @register("keyword_only")
+    def keyword_only(loc, *, flag=False):
+        return [{"value": "k", "label": "K"}]
+
+    @register("var_kwargs")
+    def var_kwargs(loc, **kwargs):
+        return [{"value": "v", "label": "V"}]
+
+    assert run_generator("keyword_only", locator, {"plan_name": "p"}) == [{"value": "k", "label": "K"}]
+    assert run_generator("var_kwargs", locator, {"plan_name": "p"}) == [{"value": "v", "label": "V"}]
+
+
 def test_a_type_error_inside_a_generator_is_not_retried_with_another_signature(locator):
     calls = []
 
