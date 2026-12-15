@@ -23,7 +23,7 @@ dependencies = [
     "shapely>=2.0.0",
     "networkx>=3.4", # 3.4 contains a fix for steiner tree algorithm
     "scikit-learn",
-    "numba",
+    "numba>=0.68",
     "pyyaml",
     "psutil",
     "pyarrow",
@@ -172,7 +172,7 @@ geopandas = ">=1.0.0"
 shapely = ">=2.0.0"
 networkx = ">=3.4" # 3.4 contains a fix for steiner tree algorithm
 scikit-learn = "*"
-numba = "*"
+numba = ">=0.68"
 pyyaml = "*"
 psutil = "*"
 pyarrow = "*"
