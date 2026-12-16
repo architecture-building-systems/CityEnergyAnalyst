@@ -23,6 +23,7 @@ summary's annual PV analytics, computed by the summary's code).
 
 from __future__ import annotations
 
+import math
 from typing import Iterable
 
 import pandas as pd
@@ -153,7 +154,10 @@ def _pv_analytics(metric: str, df: pd.DataFrame, *, kpi_id: str) -> float:
         raise KPINotAvailable(kpi_id, reason=f"no {what} in this what-if")
     annual = calc_pv_analytics_by_period(series, "annually")
     # A what-if covers one weather year, so "annually" is a single row.
-    return float(annual[column].iloc[0]) * 100.0
+    value = float(annual[column].iloc[0]) * 100.0
+    if not math.isfinite(value):
+        raise KPINotAvailable(kpi_id, reason="PV or grid electricity in this what-if is not a finite number")
+    return value
 
 
 def _read_column(df: pd.DataFrame, name: str, *, kpi_id: str) -> pd.Series:
