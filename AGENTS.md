@@ -24,6 +24,7 @@
 **Updating existing agent documentation**:
 - **IMPORTANT**: When a code change makes AGENTS.md content in that directory inaccurate (a documented pattern, gotcha, limitation, or API changed) — or introduces a new pattern/gotcha as non-obvious as what's already there — update AGENTS.md in the same change: fix or remove what's now wrong, add what's now missing.
 - **Never add**: status/progress notes, "completed features" checklists, changelog entries, or time/scope estimates. That's PR-description content — it goes stale immediately and isn't actionable guidance.
+- **Don't commit planning documents** (`*-plan.md`, design notes, implementation checklists) anywhere in the repo, including `docs/`. Put proposals in a GitHub issue before the work, implementation decisions in the PR description, and only lasting rules in AGENTS.md or `docs/`.
 - **Create comprehensive user documentation** - When detailed explanations are needed, create proper documentation in `docs/` with sections, examples, and context for human readers. AGENTS.md should remain concise LLM reference only
 
 **Code quality directives**:
