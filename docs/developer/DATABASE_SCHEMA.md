@@ -124,10 +124,10 @@ graph TD
     %% COMPONENTS Layer
     subgraph ComponentLayer["⚙️ COMPONENTS Layer"]
         subgraph ConversionGroup["Conversion Equipment"]
-            Boilers["<table><tr><th colspan='2'>BOILERS.csv</th></tr><tr><td><b>code</b></td><td><b>PK</b></td></tr><tr><td><i>fuel_code</i></td><td><i>FK → ENERGY_CARRIERS.code</i></td></tr><tr><td>type</td><td>Data</td></tr><tr><td>cap_min</td><td>Data</td></tr><tr><td>cap_max</td><td>Data</td></tr><tr><td>min_eff_rating</td><td>Data</td></tr><tr><td>a..e (cost curve)</td><td>Data</td></tr></table>"]
-            HeatPumps["<table><tr><th colspan='2'>HEAT_PUMPS.csv</th></tr><tr><td><b>code</b></td><td><b>PK</b></td></tr><tr><td>type</td><td>Data</td></tr><tr><td>cap_min</td><td>Data</td></tr><tr><td>cap_max</td><td>Data</td></tr><tr><td>min_eff_rating_seasonal</td><td>Data</td></tr><tr><td>medium_evap_side</td><td>Data</td></tr><tr><td>medium_cond_side</td><td>Data</td></tr></table>"]
-            Chillers["<table><tr><th colspan='2'>VAPOR_COMPRESSION_CHILLERS.csv</th></tr><tr><td><b>code</b></td><td><b>PK</b></td></tr><tr><td>type</td><td>Data</td></tr><tr><td>cap_min</td><td>Data</td></tr><tr><td>cap_max</td><td>Data</td></tr><tr><td>min_eff_rating</td><td>Data</td></tr><tr><td>T_cond_design</td><td>Data</td></tr><tr><td>T_evap_design</td><td>Data</td></tr></table>"]
-            CoolingTowers["<table><tr><th colspan='2'>COOLING_TOWERS.csv</th></tr><tr><td><b>code</b></td><td><b>PK</b></td></tr><tr><td>type</td><td>Data</td></tr><tr><td>cap_min</td><td>Data</td></tr><tr><td>cap_max</td><td>Data</td></tr><tr><td>aux_power</td><td>Data</td></tr></table>"]
+            Boilers["<table><tr><th colspan='2'>BOILERS.csv</th></tr><tr><td><b>code</b></td><td><b>PK (with cap_min)</b></td></tr><tr><td><i>fuel_code</i></td><td><i>FK → ENERGY_CARRIERS.code</i></td></tr><tr><td>type</td><td>Data</td></tr><tr><td><b>cap_min</b></td><td><b>PK (with code)</b></td></tr><tr><td>cap_max</td><td>Data</td></tr><tr><td>min_eff_rating</td><td>Data</td></tr><tr><td>a..e (cost curve)</td><td>Data</td></tr></table>"]
+            HeatPumps["<table><tr><th colspan='2'>HEAT_PUMPS.csv</th></tr><tr><td><b>code</b></td><td><b>PK (with cap_min)</b></td></tr><tr><td>type</td><td>Data</td></tr><tr><td><b>cap_min</b></td><td><b>PK (with code)</b></td></tr><tr><td>cap_max</td><td>Data</td></tr><tr><td>min_eff_rating_seasonal</td><td>Data</td></tr><tr><td>medium_evap_side</td><td>Data</td></tr><tr><td>medium_cond_side</td><td>Data</td></tr></table>"]
+            Chillers["<table><tr><th colspan='2'>VAPOR_COMPRESSION_CHILLERS.csv</th></tr><tr><td><b>code</b></td><td><b>PK (with cap_min)</b></td></tr><tr><td>type</td><td>Data</td></tr><tr><td><b>cap_min</b></td><td><b>PK (with code)</b></td></tr><tr><td>cap_max</td><td>Data</td></tr><tr><td>min_eff_rating</td><td>Data</td></tr><tr><td>T_cond_design</td><td>Data</td></tr><tr><td>T_evap_design</td><td>Data</td></tr></table>"]
+            CoolingTowers["<table><tr><th colspan='2'>COOLING_TOWERS.csv</th></tr><tr><td><b>code</b></td><td><b>PK (with cap_min)</b></td></tr><tr><td>type</td><td>Data</td></tr><tr><td><b>cap_min</b></td><td><b>PK (with code)</b></td></tr><tr><td>cap_max</td><td>Data</td></tr><tr><td>aux_power</td><td>Data</td></tr></table>"]
         end
         
         subgraph FeedstockGroup["Energy Carriers & Fuels"]
@@ -188,8 +188,10 @@ graph TD
 ```
 
 In the tables, **bold** columns are primary keys and *italic* columns are foreign
-keys. Tables list only a selection of data columns. Some regions' supply assemblies also reference
-component tables not drawn here (`SOLAR_COLLECTORS` in DE; `UNITARY_AIR_CONDITIONERS` and
+keys. Conversion components repeat each `code` once per capacity range, so their key is
+`(code, cap_min)`, and `primary/secondary/tertiary_components` reference only `code`. Tables
+list only a selection of data columns. Some regions' supply assemblies also reference component
+tables not drawn here (`SOLAR_COLLECTORS` in DE; `UNITARY_AIR_CONDITIONERS` and
 `HEAT_EXCHANGERS` in SG).
 
 ## Key Relationships
@@ -207,5 +209,6 @@ component tables not drawn here (`SOLAR_COLLECTORS` in DE; `UNITARY_AIR_CONDITIO
 When working with CEA databases:
 1. Start with building assignments to construction and use types
 2. Follow foreign key relationships to find specific system configurations
-3. Use the `code` fields as primary keys for most assemblies and components
+3. Use the `code` fields as primary keys for archetypes and assemblies; conversion components
+   are keyed by `(code, cap_min)`, one row per capacity range
 4. Reference schedule libraries by filename matching use types
