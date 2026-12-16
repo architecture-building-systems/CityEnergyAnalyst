@@ -2137,7 +2137,9 @@ def read_building_pv_series(locator, whatif_name: str, list_buildings: list, hou
 
     series = {}
     for building in list_buildings:
-        path = locator.get_final_energy_building_file(building, whatif_name)
+        # The what-if name is user-supplied: keep the path inside the scenario
+        path = validate_path_within_root(locator.get_final_energy_building_file(building, whatif_name),
+                                         locator.scenario)
         if not os.path.exists(path):
             continue
         df = get_standardized_date_column(pd.read_csv(path))
@@ -2159,7 +2161,8 @@ def read_district_pv_series(locator, whatif_name: str, hour_start: int, hour_end
     Hourly ``generation_kWh`` / ``load_kWh`` for a final-energy what-if's whole district, plants
     included, from its ``final_energy.csv`` -- the same series the Canvas KPI cards read.
     """
-    path = locator.get_final_energy_file(whatif_name)
+    # The what-if name is user-supplied: keep the path inside the scenario
+    path = validate_path_within_root(locator.get_final_energy_file(whatif_name), locator.scenario)
     if not os.path.exists(path):
         return None
     df = get_standardized_date_column(pd.read_csv(path))
@@ -2179,10 +2182,11 @@ def calc_pv_analytics(locator, hour_start, hour_end, summary_folder, district: O
     if district is None or not periods or district['generation_kWh'].sum() == 0:
         return
 
-    results_writer_time_period(locator, hour_start, hour_end, summary_folder, PV_ANALYTICS,
-                               [[add_nominal_actual_and_coverage(calc_pv_analytics_by_period(district, p))
-                                 for p in periods]],
-                               [periods], [appendix], bool_analytics=True)
+    # One call per period: the writer stops at the first one-row daily / monthly frame
+    for period in periods:
+        results_writer_time_period(locator, hour_start, hour_end, summary_folder, PV_ANALYTICS,
+                                   [[add_nominal_actual_and_coverage(calc_pv_analytics_by_period(district, period))]],
+                                   [[period]], [appendix], bool_analytics=True)
 
     if bool_aggregate_by_building:
         for period in periods:
@@ -3166,7 +3170,8 @@ def process_building_summary(config, locator,
                 appendix = f"pv_installed_{whatif_name}"
                 try:
                     district = read_district_pv_series(locator, whatif_name, hour_start, hour_end)
-                    series_by_building = read_building_pv_series(locator, whatif_name, list_buildings, hour_start, hour_end)
+                    series_by_building = (read_building_pv_series(locator, whatif_name, list_buildings, hour_start, hour_end)
+                                          if bool_aggregate_by_building else {})
                     calc_pv_analytics(locator, hour_start, hour_end, summary_folder, district, series_by_building,
                                       appendix, list_selected_time_period, bool_aggregate_by_building,
                                       bool_use_acronym)

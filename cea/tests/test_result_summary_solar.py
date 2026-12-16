@@ -80,6 +80,7 @@ def test_monthly_periods():
 class _Locator:
     def __init__(self, folder):
         self.folder = folder
+        self.scenario = str(folder)
 
     def get_final_energy_building_file(self, building, whatif_name):
         return os.path.join(self.folder, f"{building}_{whatif_name}.csv")
@@ -143,6 +144,21 @@ def test_analytics_written_for_district_and_buildings(tmp_path):
     assert buildings["name"].tolist() == ["B1000", "B1001"]
     # Each building on its own: B1000 uses 1 of its 4 generated.
     assert buildings.set_index("name").loc["B1000", "PV_self_consumption[-]"] == pytest.approx(0.25, abs=0.01)
+
+
+def test_one_day_selection_writes_every_period(tmp_path):
+    # A one-day district frame is one row for daily and monthly; every period must still be written.
+    locator = cea.inputlocator.InputLocator(str(tmp_path / "scenario"))
+    summary = str(tmp_path / "summary")
+    district = _hours([1.0] * 24, [2.0] * 24)
+    periods = ["daily", "monthly", "seasonally", "annually"]
+
+    rs.calc_pv_analytics(locator, 0, 24, summary, district, {}, "pv_installed_with_pv", periods,
+                         bool_aggregate_by_building=False, bool_use_acronym=False)
+
+    written = set(os.listdir(os.path.join(summary, "pv", "analytics")))
+    assert written == {f"pv_installed_with_pv_analytics_{p}.csv" for p in ["daily", "monthly", "seasonally"]} | {
+        "pv_installed_with_pv_analytics_selected_hours.csv"}
 
 
 def test_no_analytics_without_generation(tmp_path):
