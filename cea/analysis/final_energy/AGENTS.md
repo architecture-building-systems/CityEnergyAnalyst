@@ -99,8 +99,9 @@ pattern goes into the classifier (and `test_final_energy_carrier_columns.py`).
 
 A building's `TOTAL_MWh` includes the DH / DC it buys; a plant's includes the fuel making it.
 Summing rows counts network heat and cold twice. The district `TOTAL_kWh` counts energy
-entering the district: DH / DC is left out where a plant of that network type has results
-(`create_hourly_timeseries_aggregation`), kept where the plant is missing.
+entering the district: DH / DC is left out where **every** plant of that network type has
+results (`plant_supplied_types`, built in `main.py`), and kept otherwise. A partly computed
+network keeps the buildings' DH / DC in `TOTAL` and leaves its plants' fuel out of it.
 
 ### ✅ DO: Compute PV analytics only in `pv_analytics.py`
 

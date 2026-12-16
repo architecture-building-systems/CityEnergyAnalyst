@@ -264,6 +264,8 @@ def _run(config, locator, whatif_name, output_folder, buildings):
 
     # Step 5: Calculate for district plants
     plant_dfs = {}
+    # Network types whose plants all have results: their heat / cold is counted at the plant
+    plant_supplied_types = set()
     plant_configs = {}
     network_name = config.final_energy.network_name
     if network_name:
@@ -331,6 +333,7 @@ def _run(config, locator, whatif_name, output_folder, buildings):
                     continue
 
                 type_pc = plant_configs_by_type.get(network_type)
+                failed_plants = []
 
                 # Calculate for each plant
                 for _, plant_row in plant_nodes.iterrows():
@@ -357,7 +360,14 @@ def _run(config, locator, whatif_name, output_folder, buildings):
                         print(f"  ✓ {network_type} plant {plant_name}")
 
                     except Exception as e:
+                        failed_plants.append(plant_name)
                         print(f"  ✗ {network_type} plant {plant_name}: {str(e)}")
+
+                if not failed_plants:
+                    plant_supplied_types.add(network_type)
+                elif len(failed_plants) < len(plant_nodes):
+                    print(f"  ! {network_type}: {len(failed_plants)} of {len(plant_nodes)} plants failed; "
+                          f"the district total counts the buildings' {network_type}, not the plants' fuel")
 
             except Exception as e:
                 print(f"  ✗ {network_type} network: {str(e)}")
@@ -409,7 +419,7 @@ def _run(config, locator, whatif_name, output_folder, buildings):
         try:
             # Generate hourly timeseries aggregation (8760 rows)
             timeseries_df = create_hourly_timeseries_aggregation(
-                building_dfs, plant_dfs
+                building_dfs, plant_dfs, plant_supplied_types
             )
             timeseries_file = locator.get_final_energy_file(whatif_name)
             locator.ensure_parent_folder_exists(timeseries_file)

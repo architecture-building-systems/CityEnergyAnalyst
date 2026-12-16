@@ -151,6 +151,22 @@ def test_a_dh_plant_does_not_drop_district_cooling():
     assert out["TOTAL_kWh"].tolist() == [19.0] * HOURS  # DC has no plant results: kept
 
 
+def test_a_partly_computed_network_counts_the_buildings_heat_not_the_plants_fuel():
+    # Two DH plants, one failed: only P1's fuel is known, so the buildings' DH stays in the total.
+    out = create_hourly_timeseries_aggregation(
+        {"B1000": _network_building_df()}, {"DH_P1": _dh_plant_df()}, plant_supplied_types=set(),
+    )
+    assert out["TOTAL_kWh"].tolist() == [12.0] * HOURS  # building grid 2 + DH 10
+    assert out["NATURALGAS_kWh"].tolist() == [12.0] * HOURS  # plant fuel still reported
+
+
+def test_plant_carrier_with_an_underscore_is_counted():
+    plant = pd.DataFrame({"plant_primary_DH_GREEN_HYDROGEN_kWh": [12.0] * HOURS})
+    out = create_hourly_timeseries_aggregation({"B1000": _network_building_df()}, {"DH_P1": plant})
+    assert out["GREEN_HYDROGEN_kWh"].tolist() == [12.0] * HOURS
+    assert out["TOTAL_kWh"].tolist() == [14.0] * HOURS  # building grid 2 + plant hydrogen 12
+
+
 def test_district_file_writes_every_declared_carrier():
     out = create_hourly_timeseries_aggregation({"B1000": _network_building_df()}, {})
     assert out["COAL_kWh"].tolist() == [0.0] * HOURS
