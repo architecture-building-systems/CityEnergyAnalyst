@@ -971,6 +971,7 @@ def augment_user_network_with_buildings(
     """
     from cea.technologies.network_layout.graph_utils import normalize_coords
     from cea.technologies.network_layout.steiner_spanning_tree import calc_steiner_spanning_tree
+    from cea.technologies.network_layout.substations_location import distinct_building_connection_points
 
     # Ensure building names are strings (may be floats from validation)
     missing_building_names = [str(name) for name in missing_building_names]
@@ -1000,8 +1001,11 @@ def augment_user_network_with_buildings(
 
     # Get building geometries and convert to centroids
     missing_buildings_gdf = zone_gdf[zone_gdf['name'].isin(missing_building_names)].copy()
-    missing_buildings_centroids = missing_buildings_gdf.copy()
-    missing_buildings_centroids['geometry'] = missing_buildings_gdf.geometry.centroid
+    missing_buildings_centroids = distinct_building_connection_points(
+        missing_buildings_gdf,
+        max(snap_tolerance, NETWORK_TOPOLOGY_TOLERANCE),
+        existing_nodes=user_nodes_gdf.geometry.to_crs(zone_gdf.crs),
+    )
 
     # CRITICAL: Add existing user network building nodes as terminals
     # This forces Steiner tree to connect new buildings to existing network

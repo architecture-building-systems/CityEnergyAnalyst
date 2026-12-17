@@ -1752,6 +1752,7 @@ def auto_layout_network(config, network_layout, locator: cea.inputlocator.InputL
             False,  # Already filtered by demand above
             type_network,
             total_demand_location,
+            snap_tolerance=snap_tolerance,
         )
 
         # Calculate potential network graph

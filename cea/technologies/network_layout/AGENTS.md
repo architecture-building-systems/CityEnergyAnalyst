@@ -107,6 +107,7 @@ When users provide their own network layout (via `edges-shp-path`/`nodes-shp-pat
 **Augmentation function:** `augment_user_network_with_buildings()` in `user_network_loader.py`
 
 **Augmentation** (`augment_user_network_with_buildings()`): creates potential network (user edges + streets), runs Kou Steiner with existing + new buildings as terminals, merges result additively. User disk files never modified.
+- Fresh layouts and augmentation assign distinct XY terminals to buildings with coincident centroids before routing. Keep inherited nodes fixed and place new connections inside their footprints with clearance from other terminals. Steiner rejects unresolved coordinate collisions between different terminal IDs.
 - The streets must get the same preparation as a fresh layout — `prepare_street_network()` then `repair_connectivity()` (both in `connectivity_potential.py`) — or real street data's isolated fragments make the Steiner tree reject the graph ("Graph is not connected"). Pass every terminal (new, existing, plant) to `repair_connectivity()` so their components are never discarded.
 - User edges are never split or merged (multi-phase tools match pipes by name across phases), so new pipes may join them only at their nodes, and `_merge_augmented_network()` recognises reused user edges by their exact endpoints. Every way a user edge could come back altered becomes a duplicate pipe:
   - connect new terminals to the streets only (`create_terminals` onto a user edge splits it)
