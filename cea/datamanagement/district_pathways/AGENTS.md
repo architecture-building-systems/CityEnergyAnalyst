@@ -16,7 +16,8 @@
 
 ## Module Map & Public Facade
 
-- `pathway_timeline.py` — public service facade (`get_pathway_overview`, `get_pathway_timeline`, `create_pathway_year`, `delete_pathway`, `clear_state`, `update_year_building_events`, `apply_templates_to_year`, `validate_baked_state`, `validate_all_baked_states`), plus thin job wrappers (`pathway_validate_all_states_job`, `pathway_delete_pathway_job`, etc.).
+- `pathway_timeline.py` — public service facade (`get_pathway_overview`, `get_pathway_timeline`, `create_pathway_year`, `delete_pathway`, `clear_state`, `update_year_building_events`, `apply_templates_to_year`, `validate_baked_state`, `validate_all_baked_states`).
+- `pathway_*_job.py` — sibling job wrapper modules (e.g. `pathway_validate_all_states_job.py`, `pathway_delete_pathway_job.py`, `pathway_save_yaml_job.py`), each exposing `main(config)`.
 - `job_output.py` — `print_pathway_action_output` (formats mutation payloads for native job logs).
 - `pathway_state.py` — `DistrictEvolutionPathway` (`required_state_years`, `get_combined_building_events`, `get_active_buildings_by_year`), bake/simulate helpers.
 - `pathway_summary.py` — `build_pathway_year_row(*, pathway, year, issues)` (keyword-only) and YAML preview helpers.
