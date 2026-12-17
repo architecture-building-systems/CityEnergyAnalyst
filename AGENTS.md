@@ -56,6 +56,12 @@ City Energy Analyst (CEA) - Urban building energy simulation platform for low-ca
   patterns this leads to (statelessness, pull-over-push, avoiding unbounded I/O per request).
 - **Separate auditable physics from business logic**: most CEA users and contributors are domain engineers auditing physical models, while software engineers own workflow composition and business logic. Isolate physics/engineering calculations (thermodynamics, heat transfer, hydraulics, fluid properties, solar/building physics, equations) into pure functions/modules that take explicit physical quantities (scalars/arrays with units) and have no `Configuration`, `InputLocator`, or disk I/O. Document formulas, units, valid ranges, and verified references per `docs/developer/documenting-physics/docstring-specification.md` (reference pattern: `cea/technologies/thermal_network/physics/`).
 
+## Commits & Pull Requests
+
+Follow `CONTRIBUTING.md` when branching, committing, or opening PRs. Key repo rules:
+- Branch from `master`; PRs are **squash-merged**, so the PR title becomes the permanent commit subject (plain imperative sentence, e.g. `Handle empty weather files`, no `feat:`/`fix:` prefix).
+- Run `pixi run lint` and `pixi run unittest` before opening a PR that touches Python code; keep PRs single-scope and avoid unrelated `pixi.lock` churn.
+
 ## Environment Setup
 
 See `pyproject.toml` for pixi tasks (`setup-dev`, `unittest`, `integration`, `lint` under `[tool.pixi.tasks]`) and the `cea` CLI entry point (`[project.scripts]`), and `Dockerfile` for the container build.
