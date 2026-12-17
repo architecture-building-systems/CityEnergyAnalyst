@@ -273,7 +273,7 @@ def filter_low_potential(radiation_sensor_path, metadata_csv_path, config):
 # custom rooftop solar panel tilt angle
 
 def calc_spacing_custom_angle(sensors_metadata_clean, solar_properties, max_rad_Whperm2yr, panel_properties,
-                            panel_tilt_angle, roof_coverage):
+                            panel_tilt_angle, roof_coverage, latitude=0.0):
     """
     This function first determines the row spacing and surface azimuth of panels at a custom tilt angle installed at
     each sensor point. Secondly, the installed PV module areas at each sensor point are calculated. Lastly, all the
@@ -307,7 +307,7 @@ def calc_spacing_custom_angle(sensors_metadata_clean, solar_properties, max_rad_
     #. Row spacing: Determine the row spacing by minimizing the shadow according to the solar elevation and azimuth at
        the worst hour of the year. The worst hour is a global variable defined by users.
     #. Surface azimuth (orientation) of panels: If the sensor is on a tilted roof, the orientation of the panel is the
-        same as the roof. Sensors on flat roofs are all south facing.
+        same as the roof. Sensors on flat roofs face the equator.
     """
 
     # calculate panel tilt angle (B) for flat roofs (tilt < 5 degrees), slope roofs and walls.
@@ -325,7 +325,7 @@ def calc_spacing_custom_angle(sensors_metadata_clean, solar_properties, max_rad_
                                                          optimal_spacing_flat_m)
     sensors_metadata_clean['surface_azimuth_deg'] = calc_surface_azimuth(sensors_metadata_clean['Xdir'],
                                                                          sensors_metadata_clean['Ydir'],
-                                                                         sensors_metadata_clean['B_deg'])  # degrees
+                                                                         sensors_metadata_clean['B_deg'], latitude)  # degrees
 
     # calculate the surface area required to install one pv panel on flat roofs with defined tilt angle and array spacing
     if panel_properties['type'] == 'PV':
@@ -342,7 +342,7 @@ def calc_spacing_custom_angle(sensors_metadata_clean, solar_properties, max_rad_
         area_per_module_m2 * (roof_coverage * sensors_metadata_clean.AREA_m2 / module_flat_surface_area_m2))
 
     # categorize the sensors by surface_azimuth, B, GB
-    result = np.vectorize(calc_categoriesroof)(sensors_metadata_clean.surface_azimuth_deg, sensors_metadata_clean.B_deg,
+    result = np.vectorize(calc_categoriesroof)(sensors_metadata_clean.surface_azimuth_deg - 180, sensors_metadata_clean.B_deg,
                                                sensors_metadata_clean.total_rad_Whm2, max_rad_Whperm2yr)
     sensors_metadata_clean['CATteta_z'] = result[0]
     sensors_metadata_clean['CATB'] = result[1]
@@ -388,7 +388,7 @@ def optimal_angle_and_tilt(sensors_metadata_clean, latitude, solar_properties, m
     #. Row spacing: Determine the row spacing by minimizing the shadow according to the solar elevation and azimuth at
        the worst hour of the year. The worst hour is a global variable defined by users.
     #. Surface azimuth (orientation) of panels: If the sensor is on a tilted roof, the orientation of the panel is the
-        same as the roof. Sensors on flat roofs are all south facing.
+        same as the roof. Sensors on flat roofs face the equator.
     """
 
     # calculate panel tilt angle (B) for flat roofs (tilt < 5 degrees), slope roofs and walls.
@@ -408,7 +408,7 @@ def optimal_angle_and_tilt(sensors_metadata_clean, latitude, solar_properties, m
                                                          optimal_spacing_flat_m)
     sensors_metadata_clean['surface_azimuth_deg'] = calc_surface_azimuth(sensors_metadata_clean['Xdir'],
                                                                          sensors_metadata_clean['Ydir'],
-                                                                         sensors_metadata_clean['B_deg'])  # degrees
+                                                                         sensors_metadata_clean['B_deg'], latitude)  # degrees
 
     # calculate the surface area required to install one pv panel on flat roofs with defined tilt angle and array spacing
     if panel_properties['type'] == 'PV':
@@ -427,7 +427,7 @@ def optimal_angle_and_tilt(sensors_metadata_clean, latitude, solar_properties, m
                                                                    module_flat_surface_area_m2))
 
     # categorize the sensors by surface_azimuth, B, GB
-    result = np.vectorize(calc_categoriesroof)(sensors_metadata_clean.surface_azimuth_deg, sensors_metadata_clean.B_deg,
+    result = np.vectorize(calc_categoriesroof)(sensors_metadata_clean.surface_azimuth_deg - 180, sensors_metadata_clean.B_deg,
                                                sensors_metadata_clean.total_rad_Whm2, max_rad_Whperm2yr)
     sensors_metadata_clean['CATteta_z'] = pd.Categorical(result[0])
     sensors_metadata_clean['CATB'] = pd.Categorical(result[1])
@@ -608,38 +608,26 @@ def calc_categoriesroof(teta_z, B, GB, Max_Isol):
     return CATteta_z, CATB, CATGB
 
 
-def calc_surface_azimuth(xdir, ydir, B):
+def calc_surface_azimuth(xdir, ydir, B, latitude=0.0):
     """
-    Calculate surface azimuth from the surface normal vector (x,y,z) and tilt angle (B).
-    Following the geological sign convention, an azimuth of 0 and 360 degree represents north, 90 degree is east.
+    Surface azimuth of a sensor from its normal vector: 0/360 degree north, 90 degree east (pvlib convention).
+
+    The former asin-based formula swapped south-east and south-west and could turn west into east, and flat sensors
+    got 0 (north) although panels on flat roofs are documented as south facing. Flat means a sensor tilt below
+    5 degree, the same rule as the callers use for the panel tilt. Flat panels face the equator: south (180) in the
+    northern hemisphere, north (0) in the southern one, which the tilt from optimal_angle_and_tilt assumes.
 
     :param xdir: surface normal vector x in (x,y,z) representing east-west direction
     :param ydir: surface normal vector y in (x,y,z) representing north-south direction
-    :param B: surface tilt angle in degree
-    :type xdir: float or np.ndarray
-    :type ydir: float or np.ndarray
-    :type B: float or np.ndarray
+    :param B: panel tilt angle in degree (not needed for the azimuth, kept for the call signature)
+    :param latitude: site latitude in degree, decides the azimuth of flat panels
     :returns surface azimuth: the azimuth of the surface of a solar panel in degree
-    :rtype surface_azimuth: float or np.ndarray
-
     """
-    xdir = np.asarray(xdir)
-    ydir = np.asarray(ydir)
-    B = np.asarray(B)
-
-    B = np.radians(B)
-    teta_z = np.where(B != 0,
-                      np.degrees(np.arcsin(xdir / np.sin(B))),  # surface azimuth before adjusting for sign convention
-                      0)  # for flat panels, surface azimuth doesn't matter
-
-    # set the surface azimuth with on the sign convention (E,N)=(+,+)
-    surface_azimuth = np.copy(teta_z)  # (xdir,ydir) = (+,+)
-    surface_azimuth = np.where((xdir < 0) & (ydir < 0), 180 + teta_z, surface_azimuth)  # (xdir,ydir) = (-,-)
-    surface_azimuth = np.where((xdir < 0) & (ydir >= 0), 360 + teta_z, surface_azimuth)  # (xdir,ydir) = (-,+)
-    surface_azimuth = np.where((xdir >= 0) & (ydir < 0), 180 + teta_z, surface_azimuth)  # (xdir,ydir) = (+,-)
-
-    # only scalar inputs give a scalar back: a one-element array (a surface with a single sensor)
-    # stays an array, and `float()` rejects it anyway
+    xdir = np.asarray(xdir, dtype=float)
+    ydir = np.asarray(ydir, dtype=float)
+    surface_azimuth = np.degrees(np.arctan2(xdir, ydir)) % 360
+    surface_azimuth = np.where(np.hypot(xdir, ydir) < np.sin(np.radians(5)), 180.0 if latitude >= 0 else 0.0,
+                               surface_azimuth)
     if np.ndim(surface_azimuth) == 0:
         return float(surface_azimuth)
     return surface_azimuth  # degree
@@ -733,6 +721,9 @@ def calc_groups(radiation_of_sensors_clean, sensors_metadata_cat):
         group_info = pd.Series({'number_srfs': number_points, 'srfs': (''.join(surfaces_in_group))})
         group_prop_sum = sensor_groups_ob.sum(numeric_only=True).loc[key][['AREA_m2', 'area_installed_module_m2']]
         group_prop_mean = sensor_groups_ob.mean(numeric_only=True).loc[key].drop(['area_installed_module_m2', 'AREA_m2'])
+        # circular mean: the arithmetic mean of 350 and 10 degree would be 180 (south)
+        az_rad = np.radians(sensors_metadata_cat.loc[sensor_groups_ob.groups[key], 'surface_azimuth_deg'].astype(float))
+        group_prop_mean['surface_azimuth_deg'] = np.degrees(np.arctan2(np.sin(az_rad).mean(), np.cos(az_rad).mean())) % 360
         group_properties[i] = pd.concat([group_key, group_prop_mean, group_prop_sum, group_info])
         # calculate mean radiation among surfaces in group
         group_mean_radiations[i] = radiation_of_sensors_clean[surfaces_in_group].mean(axis=1).values
