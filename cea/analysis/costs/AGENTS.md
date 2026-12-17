@@ -17,10 +17,10 @@ Shared what-if I/O (`configuration.yml`, `final_energy_buildings.csv`, constant 
 
 ## Sizing, Units & Formula Gotchas
 
-- **Capacity & CAPEX**: `capacity_kW = peak_service_kW / efficiency`; `Q_W = capacity_kW * 1000.0`; `CAPEX = a + b*Q_W**c + (d + e*Q_W)*ln(Q_W)`.
+- **Capacity & CAPEX (`_calc_cost_curve`)**: `capacity_kW = peak_service_kW / efficiency`; `Q_W = capacity_kW * 1000.0`. Bounds on the selected row (`cap_min`, `cap_max`) apply before evaluating `InvC_unit = a + b*Q_unit**c + (d + e*Q_unit)*ln(Q_unit)`: if `Q < cap_min`, clip `Q = cap_min` (e.g. a 0.4 kW DE `PU1` falling back to the last row clips to `37 kW`); if `Q > cap_max`, split across `n_units = ceil(Q / cap_max)` units of `Q_unit = Q / n_units`, then `CAPEX = InvC_unit * n_units`.
 - **Fixed O&M**: `Opex_fixed_a = CAPEX * (O&M_% / 100.0)`.
 - **Cooling towers (`COOLING_TOWERS`)**: size on heat-rejection load `peak_kW + capacity_kW` (`Q_cooling + W_compressor`), not cooling load alone.
-- **Piecewise curves (`PU1`)**: always pass `capacity_W=Q_W` to `_get_component_row` so the matching `cap_min`/`cap_max` segment is selected (e.g. `PU1` spans 4 ranges up to `10e9` W).
+- **Piecewise curves (`PU1`)**: always pass `capacity_W=Q_W` to `_get_component_row`, which picks the row matching `cap_min <= capacity_W < cap_max` and falls back to `rows.iloc[-1]` if no segment matches (including capacities below the lowest `cap_min`; e.g. `PU1` spans 4 ranges up to `10e9` W).
 - **Variable OPEX**: uses mean of the 24 hourly rows in `FEEDSTOCKS_LIBRARY/{CARRIER}.csv` (`Opex_var_buy_USD2015kWh`).
   - Per-service MWh comes from `_per_service_peaks_and_booster` (`service_mwh` summing `Q*_sys_*_kWh` / `E_sys_*_kWh`, explicitly skipping `*_dumped_kWh`) — never use aggregate `GRID_MWh` from summary. `opex_var = service_mwh * 1000 * price`.
   - **Booster annual fuel**: summed directly from `Qhs_booster_{carrier}_kWh` / `Qww_booster_{carrier}_kWh` in **kWh** — multiply `annual_kWh * price` (do **not** multiply/divide by 1000).

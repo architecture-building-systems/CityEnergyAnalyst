@@ -16,10 +16,11 @@
 
 ## Module Map & Public Facade
 
-- `pathway_timeline.py` — public service facade (`get_pathway_overview`, `get_pathway_timeline`, `create_pathway_year`, `delete_pathway`, `clear_state`, `update_year_building_events`, `apply_templates_to_year`, `validate_baked_state`, `print_pathway_action_output`), plus thin job wrappers (`pathway_validate_all_states_job`, `pathway_delete_pathway_job`, etc.).
+- `pathway_timeline.py` — public service facade (`get_pathway_overview`, `get_pathway_timeline`, `create_pathway_year`, `delete_pathway`, `clear_state`, `update_year_building_events`, `apply_templates_to_year`, `validate_baked_state`, `validate_all_baked_states`), plus thin job wrappers (`pathway_validate_all_states_job`, `pathway_delete_pathway_job`, etc.).
+- `job_output.py` — `print_pathway_action_output` (formats mutation payloads for native job logs).
 - `pathway_state.py` — `DistrictEvolutionPathway` (`required_state_years`, `get_combined_building_events`, `get_active_buildings_by_year`), bake/simulate helpers.
 - `pathway_summary.py` — `build_pathway_year_row(*, pathway, year, issues)` (keyword-only) and YAML preview helpers.
-- `pathway_validation.py` — `validate_pathway_log_data(*, config, pathway_name, log_data)` (keyword-only) and `validate_all_baked_states`.
+- `pathway_validation.py` — `validate_pathway_log_data(*, config, pathway_name, log_data)` (keyword-only) and log/schema helpers.
 - `pathway_status.py` — `state_status/` sidecar records, `collect_state_phase_status`, `state_has_results`.
 - `pathway_integrity.py` — comprehensive baked-state validation.
 - `state_simulation/` — state simulation runner helpers.

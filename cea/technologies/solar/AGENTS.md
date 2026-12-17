@@ -8,7 +8,8 @@ Physics models (`photovoltaic.py`, `solar_collector.py`, `photovoltaic_thermal.p
 |---|---|---|---|
 | **DB `code` column** | `PV1`, `PV2`, … | `PVT1` | `SC1`, `SC2` |
 | **DB `type` column** | `PV` | `(n/a)` | `FP`, `ET` |
-| **Potential files** (`potentials/solar/{PV,PVT,SC}/`) | `B1000_PV1.csv`, `PV_PV1_total.csv` | `B1000_PV1_FP.csv`, `PVT_PV1_FP_total.csv` | `B1000_FP.csv`, `SC_FP_total.csv` |
+| **Per-building potential files** (`potentials/solar/{PV,PVT,SC}/`) | `B1000_PV1.csv` | `B1000_PV1_FP.csv` | `B1000_FP.csv` |
+| **Scenario-level total files** (`potentials/solar/`) | `PV_PV1_total.csv` | `PVT_PV1_FP_total.csv` | `SC_FP_total.csv` |
 | **Potential CSV columns** | `PV_{surface}_E_kWh` | `PVT_{SC_type}_{surface}_{E,Q}_kWh` | `SC_{SC_type}_{surface}_Q_kWh` |
 | **Config `tech_code`** (`panels-on-*`) | `PV_PV1` | `PVT_PV1_FP` | `SC_FP` |
 | **Final-energy `B####.csv` columns** | `PV_{facade}_kWh` | `PVT_{collector}_{facade}_{E,Q}_kWh` | `SC_{collector}_{facade}_kWh` *(dropped when SC-DHW active)* |

@@ -1,6 +1,6 @@
 # Dashboard Backend
 
-React frontend lives in `../CityEnergyAnalyst-GUI` (run `ls ../CityEnergyAnalyst-GUI` before assuming it is absent). This directory contains only the FastAPI + SocketIO backend.
+React frontend lives in a sibling `CityEnergyAnalyst-GUI` checkout next to this repo (from the repository root, run `ls ../CityEnergyAnalyst-GUI` before assuming it is absent). This directory contains only the FastAPI + SocketIO backend.
 
 ## Startup, Logging & Architecture
 
@@ -14,7 +14,7 @@ React frontend lives in `../CityEnergyAnalyst-GUI` (run `ls ../CityEnergyAnalyst
 
 - **App-level auth**: `require_authenticated` runs on every main-app route (no proxy assumed). In non-local mode, unauthenticated callers resolve to `None` and are rejected (`LOCAL_USER_ID` is only returned when `settings.local` is `True`).
 - **Public exemptions** (`dependencies.py`): list explicit public routes in `_PUBLIC_ROUTES` (includes `/server/version`) and prefixes in `_PUBLIC_ROUTE_PREFIXES` (`("/downloads/",)`). Use `CEAUser` / `CEAUserID` when a route needs caller identity.
-- **Worker auth**: `start_job` mints a job-scoped JWT passed via `CEA_WORKER_TOKEN` env var (never argv) and sent back as `X-CEA-Worker-Token`. `get_user_id` restricts worker-token auth to the 5 `(method, route.name)` pairs in `_WORKER_CALLBACK_ROUTES` (`GET /server/jobs/{job_id}`, `/server/jobs/{started,success,error}`, `/server/streams/write`).
+- **Worker auth**: `start_job` mints a job-scoped JWT passed via `CEA_WORKER_TOKEN` env var (never argv) and sent back as `X-CEA-Worker-Token`. `get_user_id` restricts worker-token auth to the 5 `(method, route.name)` pairs in `_WORKER_CALLBACK_ROUTES` (`GET /server/jobs/{job_id}`, `POST /server/jobs/{started,success,error}/{job_id}`, `PUT /server/streams/write/{job_id}`).
 - **Public demo sub-app** (`api/demo.py`): mounted at `/demo` by `app.py` when `Settings.public_demo_scenarios` is non-empty, overriding `get_effective_scenario*` via `require_public_demo_read(demo_id)`. Exposes filtered `GET` + read-only `POST` routes (`/map_layers` excluding `.../choice/delete`, `/reports/plot-custom`); its response cache must fail open on cache/lock/write errors without swallowing downstream exceptions.
 
 ## Statelessness & `X-CEA-*` Header Contract

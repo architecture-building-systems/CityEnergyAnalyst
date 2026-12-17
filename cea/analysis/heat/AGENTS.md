@@ -13,7 +13,7 @@ Shared what-if I/O (`configuration.yml` via `read_analysis_configuration()`, `fi
 - Combustible fuels (`cea.technologies.energy_carriers.combustible_carriers(locator)`): `hs`/`ww` = `fuel_kWh - demand_kWh`; `hs_booster`/`ww_booster` = `fuel_kWh * (1 - eff)`.
 - Electricity (`electricity_carrier(locator)`): heat pumps (`HP`), electric boilers/boosters = `0`.
 - District (`DH` / `DC`): `0` at building level (attributed to plant).
-- Space cooling (`cs` with electricity chiller): `q_cond_Wh = Qcs_sys_kWh + Qcs_sys_{elec}_kWh`. If `tertiary_component` is present, pass `q_cond_Wh` to `cea.technologies.cooling_tower.calc_CT_const(q_hot_Wh, eff_rating)` using `aux_power` from `COOLING_TOWERS.csv` (`q_anth = q_cond * (1 + aux_power)`); otherwise reject `q_cond` directly.
+- Space cooling (`cs` with electricity chiller): `q_cond_kWh = Qcs_sys_kWh + Qcs_sys_{elec}_kWh`. If `tertiary_component` is present, pass `q_cond_kWh` directly in kWh (do not convert to Wh) to `cea.technologies.cooling_tower.calc_CT_const(q_hot_Wh, eff_rating)` using `aux_power` from `COOLING_TOWERS.csv` — `calc_CT_const` is linear and preserves its input unit (`q_anth_kWh = q_cond_kWh * (1 + aux_power)`); otherwise reject `q_cond_kWh` directly.
 
 ### Plant-scale
 - Infer `network_type` from `case_description` (`DH` / `DC`) and look up `plant_configs` by `plant_name` or `network_type`.
