@@ -1,6 +1,6 @@
 # Guidelines for LLMs
 
-**Creating new documentation for agents (e.g. AGENTS.md` or `CLAUDE.md`)**:
+**Creating new documentation for agents (e.g. `AGENTS.md` or `CLAUDE.md`)**:
 - **Always** create context-specific documentation as `AGENTS.md` (not `CLAUDE.md`)
 - **Always** symlink the new `AGENTS.md` file as `CLAUDE.md` in the same directory
 - **Don't create AGENTS.md in every directory** - Only create when the directory contains complex patterns that aren't obvious from code
@@ -35,6 +35,7 @@
     - The abstraction obscures rather than clarifies intent
     - It would be clearer to just write inline
   - **Rule of thumb**: If the helper function is shorter/simpler than its call sites, don't extract it
+  - **Exception — physics equations**: a short, named physics/engineering formula with units and citations is *not* a trivial wrapper; keep it as a standalone auditable function.
 ---
 ## Project Overview
 
@@ -53,7 +54,14 @@ City Energy Analyst (CEA) - Urban building energy simulation platform for low-ca
   of these two contexts it was designed for, and flag the tradeoff rather than silently picking
   whichever is simplest to implement. See `cea/interfaces/dashboard/AGENTS.md` for the concrete
   patterns this leads to (statelessness, pull-over-push, avoiding unbounded I/O per request).
+- **Separate auditable physics from business logic**: most CEA users and contributors are domain engineers auditing physical models, while software engineers own workflow composition and business logic. Isolate physics/engineering calculations (thermodynamics, heat transfer, hydraulics, fluid properties, solar/building physics, equations) into pure functions/modules that take explicit physical quantities (scalars/arrays with units) and have no `Configuration`, `InputLocator`, or disk I/O. Document formulas, units, valid ranges, and verified references per `docs/developer/documenting-physics/docstring-specification.md` (reference pattern: `cea/technologies/thermal_network/physics/`).
+
+## Commits & Pull Requests
+
+Follow `CONTRIBUTING.md` when branching, committing, or opening PRs. Key repo rules:
+- Branch from `master`; PRs are **squash-merged**, so the PR title becomes the permanent commit subject (plain imperative sentence, e.g. `Handle empty weather files`, no `feat:`/`fix:` prefix).
+- Run `pixi run lint` and `pixi run unittest` before opening a PR that touches Python code; keep PRs single-scope and avoid unrelated `pixi.lock` churn.
 
 ## Environment Setup
 
-See `pyproject.toml` for the `setup-dev` and `cea` pixi tasks, and `Dockerfile` for the container build.
+See `pyproject.toml` for pixi tasks (`setup-dev`, `unittest`, `integration`, `lint` under `[tool.pixi.tasks]`) and the `cea` CLI entry point (`[project.scripts]`), and `Dockerfile` for the container build.
