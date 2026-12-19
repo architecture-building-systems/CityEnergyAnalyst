@@ -294,7 +294,7 @@ def write_aggregated_results(building_name, sensor_values: pd.DataFrame, locator
     data = pd.concat([data, area_cols], axis=1)
 
     # Add missing surfaces to output
-    for surface in missing_labels:
+    for surface in sorted(missing_labels):
         data[f"{surface}_kW"] = 0.0
         data[f"{surface}_m2"] = 0.0
 

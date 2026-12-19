@@ -83,7 +83,7 @@ class CEADaySim:
                 surface_name = f"tree_surface_{tree_id}_{num}"
                 yield RadSurface(surface_name, occ_face, f"tree_material_{tree_id}")
 
-        with open(self.daysim_shading_path, "w") as rad_file:
+        with open(self.daysim_shading_path, "w", newline="\n") as rad_file:
             # # write material for trees
             for i, tree in enumerate(tree_surfaces):
                 # light would pass through at least 2 surfaces so we divide the effect by half
@@ -159,7 +159,7 @@ class CEADaySim:
 
         # Save info of original epw file
         weather_info_path = os.path.join(self.common_inputs, "weather_info.txt")
-        with open(weather_info_path, "w") as weather_info:
+        with open(weather_info_path, "w", newline="\n") as weather_info:
             weather_info.write(f'# Original epw file: {epw_weather_path}')
             weather_info.write(self.site_info)
 
@@ -171,7 +171,7 @@ class CEADaySim:
                                                         os.path.basename(self.daysim_geometry_path))
 
         # create header file for radfiles2daysim
-        with open(hea_path, "w") as hea_file:
+        with open(hea_path, "w", newline="\n") as hea_file:
             building_info = f"{project_header}\n" \
                             f"{geometry_header}\n" \
                             f"radiance_source_files 2, {self.rad_material_path}, {self.rad_geometry_path}\n"
@@ -236,7 +236,7 @@ class DaySimProject(object):
         # This makes the results reproducible / deterministic
         additional_rtrace_parameter = "additional_rtrace_parameter -u-"
 
-        with open(self.hea_path, "w") as hea_file:
+        with open(self.hea_path, "w", newline="\n") as hea_file:
             header = f"{project_header}\n" \
                      f"{site_info_header}\n" \
                      f"{geometry_header}\n" \
@@ -266,13 +266,13 @@ class DaySimProject(object):
         :param sensor_output_unit: the unit for all sensor points (w/m2 or lux)
         """
         # create sensor file
-        with open(self.sensor_path, "w") as sensor_file:
+        with open(self.sensor_path, "w", newline="\n") as sensor_file:
             sensors = "".join(f"{pos[0]} {pos[1]} {pos[2]} {norm[0]} {norm[1]} {norm[2]}\n"
                               for pos, norm in zip(sensor_positions, sensor_normals))
             sensor_file.write(sensors)
 
         # add sensor file location to header file
-        with open(self.hea_path, "a") as hea_file:
+        with open(self.hea_path, "a", newline="\n") as hea_file:
             # write the sensor file location into the .hea
             sensor_path = os.path.relpath(self.sensor_path, self.project_path)
             hea_file.write(f"sensor_file {sensor_path}\n")
@@ -309,7 +309,7 @@ class DaySimProject(object):
         :param int rad_dp: Secondary source pre-sampling density.
         """
 
-        with open(self.hea_path, "a") as hea_file:
+        with open(self.hea_path, "a", newline="\n") as hea_file:
             radiance_parameters = f"ab {rad_ab}\n" \
                                   f"ad {rad_ad}\n" \
                                   f"as {rad_as}\n" \
@@ -335,8 +335,8 @@ class DaySimProject(object):
         Uses date values found in the weather file for DAYSIM
         """
         shading_profile = os.path.join(self.tmp_directory, "shading_profile.csv")
-        with open(self.wea_weather_path) as wea, open(shading_profile, "w") as f:
-            csv_writer = csv.writer(f, delimiter=',')
+        with open(self.wea_weather_path) as wea, open(shading_profile, "w", newline="") as f:
+            csv_writer = csv.writer(f, delimiter=',', lineterminator='\n')
             wea_reader = csv.reader(wea, delimiter=' ', )
 
             # Write headers
@@ -405,7 +405,7 @@ class DaySimProject(object):
                                   f"0\n"
                                   f"ManualControl {self.daysim_shading_path}\n")
 
-        with open(self.hea_path, "a") as hea_file:
+        with open(self.hea_path, "a", newline="\n") as hea_file:
             hea_file.write(shading_parameters)
 
     def execute_gen_dc(self):
@@ -472,32 +472,38 @@ class RadSurface(object):
 
     def rad(self):
         """
-        Returns surface information as Radiance string format.
-
-        Format from Radiance manual:
-        `modifier` `type` `identifier`
-        `number of string arguments` `string arguments`
-        `number of integer arguments` `integer arguments`
-        `number of decimal arguments` `decimal arguments`
-
-        In this case,
-        `modifier` would be the name of the material
-        `type` would be 'polygon'
-        there will be no string or integer arguments
-        decimal arguments would be points of vertices
-
         :returns str: The surface written into radiance readable string.
         """
+        return polygon_to_rad(self.name, self.points, self.material)
 
-        num_of_points = len(self.points) * 3
-        points = "\n".join([f"{point[0]}  {point[1]}  {point[2]}" for point in self.points])
 
-        surface = f"{self.material} polygon {self.name}\n" \
-                  f"0\n" \
-                  f"0\n" \
-                  f"{num_of_points}\n" \
-                  f"{points}\n"
-        return surface
+def polygon_to_rad(name, points, material):
+    """
+    Returns a polygon as Radiance string format.
+
+    Format from Radiance manual:
+    `modifier` `type` `identifier`
+    `number of string arguments` `string arguments`
+    `number of integer arguments` `integer arguments`
+    `number of decimal arguments` `decimal arguments`
+
+    In this case,
+    `modifier` would be the name of the material
+    `type` would be 'polygon'
+    there will be no string or integer arguments
+    decimal arguments would be points of vertices
+
+    :param str name: Name of surface
+    :param points: xyz coordinates of each vertex
+    :param str material: Name of material
+    :returns str: The surface written into radiance readable string.
+    """
+    vertices = "\n".join([f"{point[0]}  {point[1]}  {point[2]}" for point in points])
+    return f"{material} polygon {name}\n" \
+           f"0\n" \
+           f"0\n" \
+           f"{len(points) * 3}\n" \
+           f"{vertices}\n"
 
 
 def calc_transmissivity(G_value):
@@ -516,7 +522,7 @@ def add_rad_mat(daysim_mat_file, ageometry_table):
     file_path = daysim_mat_file
     roughness = 0.02
     specularity = 0.03
-    with open(file_path, 'w') as write_file:
+    with open(file_path, 'w', newline="\n") as write_file:
         # first write the material use for the terrain and surrounding buildings
         string = "void plastic reflectance0.2\n" \
                  "0\n" \
@@ -573,12 +579,6 @@ def add_rad_mat(daysim_mat_file, ageometry_table):
 
 def create_rad_geometry(file_path, geometry_terrain, building_surface_properties, zone_building_names,
                         surroundings_building_names, geometry_pickle_dir):
-    def terrain_to_radiance(tin_occface_terrain):
-        for num, occ_face in enumerate(tin_occface_terrain):
-            surface_name = f"terrain_srf{num}"
-            material_name = "reflectance0.2"
-            yield RadSurface(surface_name, occ_face, material_name)
-
     def zone_building_to_radiance(building_properties, surface_properties):
         name = building_properties.name
 
@@ -616,9 +616,11 @@ def create_rad_geometry(file_path, geometry_terrain, building_surface_properties
             surface_name = f"surrounding_buildings_roof_{name}_{num}"
             yield RadSurface(surface_name, occ_face, "reflectance0.2")
 
-    with open(file_path, "w") as rad_file:
-        for terrain_surface in terrain_to_radiance(geometry_terrain):
-            rad_file.write(terrain_surface.rad())
+    with open(file_path, "w", newline="\n") as rad_file:
+        # vertices reversed to match the clockwise order in which `points_frm_occface` returns those of the buildings
+        # `tolist` per triangle, since converting the whole mesh at once takes several times its memory
+        for num, points in enumerate(geometry_terrain[:, ::-1]):
+            rad_file.write(polygon_to_rad(f"terrain_srf{num}", points.tolist(), "reflectance0.2"))
 
         for building_name in zone_building_names:
             building_geometry = BuildingGeometry.load(os.path.join(geometry_pickle_dir, 'zone', building_name))
