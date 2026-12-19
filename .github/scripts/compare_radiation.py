@@ -1,10 +1,11 @@
 """Collect and compare radiation/PV sensor outputs produced by the CI integration tests on each OS.
 
 Usage:
-    python compare_radiation.py collect <out_dir>        # per-OS job: copy small radiation/PV outputs
-    python compare_radiation.py compare <artifacts_dir>  # compare job: artifacts_dir/radiation-<os>/<scenario>/...
+    python compare_radiation.py collect <out_dir>                                 # per-OS job: copy small radiation/PV outputs
+    python compare_radiation.py compare <artifacts_dir> [--fail-on-geometry-diff] # compare job: artifacts_dir/radiation-<os>/<scenario>/...
 
-Advisory only: writes a markdown report to $GITHUB_STEP_SUMMARY (or stdout) and never fails the build.
+Writes a markdown report to $GITHUB_STEP_SUMMARY (or stdout). Radiation Δ is advisory;
+passing ``--fail-on-geometry-diff`` exits non-zero if any sensor geometry differs or is missing.
 """
 import os
 import shutil
@@ -117,9 +118,9 @@ def _selected(pv: pd.DataFrame) -> pd.DataFrame:
     return pv[pv["area_installed_module_m2"] > 0]
 
 
-def compare(artifacts_dir: Path) -> str:
+def compare(artifacts_dir: Path) -> tuple[str, bool]:
     intro = "\n".join([
-        f"**Reference:** `{REFERENCE_OS}` (advisory only, never fails the build).",
+        f"**Reference:** `{REFERENCE_OS}` (radiation Δ is advisory; sensor geometry is enforced with `--fail-on-geometry-diff`).",
         "",
         (f"- **Geometry:** each sensor is matched to the nearest sensor on the other OS by XYZ, not row order. "
          f"It is *moved* if none sits within {COORD_TOLERANCE_M} m with the same area (1e-6 m²)."),
@@ -132,11 +133,13 @@ def compare(artifacts_dir: Path) -> str:
     lines = ["## Cross-OS radiation comparison", "", intro, ""]
     if not artifacts_dir.is_dir():
         # download-artifact creates nothing when no job uploaded outputs (e.g. unit tests failed, so integration was skipped)
-        return "\n".join(lines + ["No radiation artifacts were uploaded (integration tests did not run); nothing to compare."])
+        return "\n".join(lines + ["No radiation artifacts were uploaded (integration tests did not run); nothing to compare."]), False
     oses = sorted(p.name.removeprefix("radiation-") for p in artifacts_dir.iterdir() if p.is_dir())
     ref_root = artifacts_dir / f"radiation-{REFERENCE_OS}"
     if not ref_root.is_dir():
-        return "\n".join(lines + [f"Reference artifact for `{REFERENCE_OS}` not found; nothing to compare."])
+        return "\n".join(lines + [f"Reference artifact for `{REFERENCE_OS}` not found; nothing to compare."]), False
+
+    has_geometry_diff = False
 
     for other_os in [o for o in oses if o != REFERENCE_OS]:
         other_root = artifacts_dir / f"radiation-{other_os}"
@@ -186,6 +189,8 @@ def compare(artifacts_dir: Path) -> str:
                          f"{area_ref:.1f}/{area_other:.1f} | **{_pct(area_ref, area_other)}** | |")
         lines.append("")
         for scenario, (n, moved, n_differ, n_missing) in sensor_totals.items():
+            if n_differ or n_missing:
+                has_geometry_diff = True
             if not n and n_missing:
                 result = f"no geometry on {other_os} ({n_missing} building(s) missing)"
             else:
@@ -209,22 +214,30 @@ def compare(artifacts_dir: Path) -> str:
                          f"min {kwh.min():.0f} / median {np.median(kwh):.0f} / max {kwh.max():.0f} kWh/m² "
                          f"(compare with `annual-radiation-threshold`)")
         lines.append("")
-    return "\n".join(lines)
+    return "\n".join(lines), has_geometry_diff
 
 
 def main():
-    if len(sys.argv) != 3 or sys.argv[1] not in ("collect", "compare"):
-        sys.exit(__doc__)
-    target = Path(sys.argv[2])
-    if sys.argv[1] == "collect":
-        collect(target)
+    args = sys.argv[1:]
+    if len(args) == 2 and args[0] == "collect":
+        collect(Path(args[1]))
         return
-    report = compare(target)
+    fail_on_geometry_diff = False
+    if len(args) == 3 and args[0] == "compare" and args[2] == "--fail-on-geometry-diff":
+        fail_on_geometry_diff = True
+        target = Path(args[1])
+    elif len(args) == 2 and args[0] == "compare":
+        target = Path(args[1])
+    else:
+        sys.exit(__doc__)
+    report, has_geometry_diff = compare(target)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as f:
             f.write(report + "\n")
     print(report)
+    if fail_on_geometry_diff and has_geometry_diff:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
