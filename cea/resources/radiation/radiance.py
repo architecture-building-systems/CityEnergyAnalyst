@@ -618,8 +618,9 @@ def create_rad_geometry(file_path, geometry_terrain, building_surface_properties
 
     with open(file_path, "w", newline="\n") as rad_file:
         # vertices reversed to match the clockwise order in which `points_frm_occface` returns those of the buildings
-        for num, points in enumerate(geometry_terrain[:, ::-1].tolist()):
-            rad_file.write(polygon_to_rad(f"terrain_srf{num}", points, "reflectance0.2"))
+        # `tolist` per triangle, since converting the whole mesh at once takes several times its memory
+        for num, points in enumerate(geometry_terrain[:, ::-1]):
+            rad_file.write(polygon_to_rad(f"terrain_srf{num}", points.tolist(), "reflectance0.2"))
 
         for building_name in zone_building_names:
             building_geometry = BuildingGeometry.load(os.path.join(geometry_pickle_dir, 'zone', building_name))
