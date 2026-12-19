@@ -871,13 +871,17 @@ class ElevationMap(object):
         return ElevationMap(new_elevation_map, new_x_coords, new_y_coords, self.x_size, self.y_size, self.nodata)
 
     def generate_tin(self, tolerance=1e-6):
-        """generates a deterministic 3D mesh from the regular elevation raster grid.
+        """generates a 3D mesh from the elevation raster map.
 
-        Each valid 2x2 cell is split along the same fixed ``(1, 0)-(0, 1)`` diagonal used by
-        `elevation_at_point`, emitted in row-major order with upward (+Z) triangle winding.
-        This avoids handing a cocircular regular grid to `scipy.spatial.Delaunay`, whose
-        tie-breaking and simplex ordering can vary across platforms/builds and introduce
-        residual cross-OS radiation differences in `radiance_geometry.rad` (see #4080).
+        When the raster has no nodata/NaN holes, each 2x2 cell is split deterministically along
+        the same fixed ``(1, 0)-(0, 1)`` diagonal used by `elevation_at_point`, emitted in
+        row-major order with upward (+Z) triangle winding. This eliminates platform-dependent
+        terrain diagonals from `scipy.spatial.Delaunay` on cocircular regular grids and keeps
+        `generate_tin` consistent with `elevation_at_point` (see #4080).
+
+        When any raster cell contains nodata/NaN, this falls back to `construct.delaunay3d`
+        over the valid samples so interior nodata gaps remain bridged for `burn_buildings`'s
+        ray-cast fallback.
 
         :param tolerance: The minimal surface area of each triangulated face.
             Any faces smaller than or equal to the tolerance will be deleted. Defaults to `1e-6`.
@@ -894,6 +898,13 @@ class ElevationMap(object):
         if self.nodata is not None and not (isinstance(self.nodata, float) and math.isnan(self.nodata)):
             valid &= elev != self.nodata
 
+        if not valid.all():
+            y_index, x_index = np.nonzero(valid)
+            _x_coords = self.x_coords[x_index]
+            _y_coords = self.y_coords[y_index]
+            raster_points = ((x, y, z) for x, y, z in zip(_x_coords, _y_coords, elev[y_index, x_index]))
+            return construct.delaunay3d(raster_points, tolerance=tolerance)
+
         tin_occface_list = []
         for row in range(nrows - 1):
             for col in range(ncols - 1):
@@ -901,18 +912,9 @@ class ElevationMap(object):
                 c10 = (row, col + 1)
                 c01 = (row + 1, col)
                 c11 = (row + 1, col + 1)
-                cell_corners = (c00, c10, c01, c11)
-                valid_corners = [c for c in cell_corners if valid[c]]
 
-                if len(valid_corners) == 4:
-                    # Match `elevation_at_point`'s fixed diagonal from (1, 0) to (0, 1).
-                    candidates = ((c00, c10, c01), (c10, c11, c01))
-                elif len(valid_corners) == 3:
-                    candidates = (tuple(valid_corners),)
-                else:
-                    continue
-
-                for (r0, c0), (r1, c1), (r2, c2) in candidates:
+                # Match `elevation_at_point`'s fixed diagonal from (1, 0) to (0, 1).
+                for (r0, c0), (r1, c1), (r2, c2) in ((c00, c10, c01), (c10, c11, c01)):
                     p0 = (float(self.x_coords[c0]), float(self.y_coords[r0]), float(elev[r0, c0]))
                     p1 = (float(self.x_coords[c1]), float(self.y_coords[r1]), float(elev[r1, c1]))
                     p2 = (float(self.x_coords[c2]), float(self.y_coords[r2]), float(elev[r2, c2]))

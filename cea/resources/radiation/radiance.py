@@ -335,8 +335,8 @@ class DaySimProject(object):
         Uses date values found in the weather file for DAYSIM
         """
         shading_profile = os.path.join(self.tmp_directory, "shading_profile.csv")
-        with open(self.wea_weather_path) as wea, open(shading_profile, "w", newline="\n") as f:
-            csv_writer = csv.writer(f, delimiter=',')
+        with open(self.wea_weather_path) as wea, open(shading_profile, "w", newline="") as f:
+            csv_writer = csv.writer(f, delimiter=',', lineterminator='\n')
             wea_reader = csv.reader(wea, delimiter=' ', )
 
             # Write headers

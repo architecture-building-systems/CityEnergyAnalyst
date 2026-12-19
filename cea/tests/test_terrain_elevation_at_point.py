@@ -113,17 +113,35 @@ def test_generate_tin_matches_elevation_at_point_on_sloped_cell():
 
 
 def test_generate_tin_handles_nodata_and_none_nodata():
-    # One nodata corner -> 3 valid corners -> 1 triangle
+    # nodata=None -> complete regular grid -> 2 triangles
+    no_nodata = grid([[1.0, 2.0], [3.0, 4.0]], x_size=2.0, nodata=None)
+    assert len(no_nodata.generate_tin()) == 2
+
+    # One nodata corner -> Delaunay fallback over 3 valid corners -> 1 triangle
     one_hole = grid([[1.0, 2.0], [3.0, -9999.0]], x_size=2.0, nodata=-9999.0)
     assert len(one_hole.generate_tin()) == 1
 
-    # Two nodata corners -> 2 valid corners -> 0 triangles
-    two_holes = grid([[1.0, -9999.0], [3.0, -9999.0]], x_size=2.0, nodata=-9999.0)
-    assert len(two_holes.generate_tin()) == 0
 
-    # nodata=None -> all corners valid -> 2 triangles
-    no_nodata = grid([[1.0, 2.0], [3.0, 4.0]], x_size=2.0, nodata=None)
-    assert len(no_nodata.generate_tin()) == 2
+def test_generate_tin_bridges_interior_nodata_gap():
+    # North-up 3x3 raster with an interior nodata sample at the centre (2.0, -2.0).
+    # `elevation_at_point` returns None because the cell touches nodata; the Delaunay
+    # fallback in `generate_tin` must bridge the gap so `burn_buildings` still resolves 5.0.
+    values = np.full((3, 3), 5.0)
+    values[1, 1] = -9999.0
+    em = ElevationMap(
+        values,
+        np.array([0.0, 2.0, 4.0]),
+        np.array([0.0, -2.0, -4.0]),
+        x_size=2.0,
+        y_size=-2.0,
+        nodata=-9999.0,
+    )
+    assert em.elevation_at_point(2.0, -2.0) is None
+
+    shell = construct.make_shell(em.generate_tin())
+    inter_pt, _ = calc_intersection(shell, (2.0, -2.0, 0.0), (0, 0, 1), 1e-6)
+    assert inter_pt is not None
+    assert inter_pt.Z() == pytest.approx(5.0)
 
 
 def test_generate_tin_filters_by_tolerance():
