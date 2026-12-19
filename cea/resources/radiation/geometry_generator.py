@@ -970,7 +970,7 @@ class ElevationMap(object):
             return None
         corners = {(0, 0): self.elevation_map[row, col], (1, 0): self.elevation_map[row, col + 1],
                   (0, 1): self.elevation_map[row + 1, col], (1, 1): self.elevation_map[row + 1, col + 1]}
-        if any(z == self.nodata for z in corners.values()):
+        if any(np.isnan(z) or (self.nodata is not None and z == self.nodata) for z in corners.values()):
             return None
         tx, ty = fx - col, fy - row
         # the fixed diagonal runs from (1, 0) to (0, 1)

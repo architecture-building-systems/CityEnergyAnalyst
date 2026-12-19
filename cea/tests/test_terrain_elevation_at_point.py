@@ -72,6 +72,13 @@ def test_falls_back_to_none_when_the_containing_cell_touches_nodata():
     assert em.elevation_at_point(4.5, 4.5) == pytest.approx(1.0)  # cell (2,2): nowhere near it
 
 
+@pytest.mark.parametrize("nodata", [-9999.0, np.nan])
+def test_falls_back_to_none_when_the_containing_cell_touches_nan(nodata):
+    rows = [[1.0, 1.0], [1.0, np.nan]]
+    em = grid(rows, x_size=2.0, nodata=nodata)
+    assert em.elevation_at_point(0.5, 0.5) is None
+
+
 def test_two_triangles_of_a_cell_agree_exactly_on_their_shared_diagonal():
     # the point exactly on the fixed diagonal must give the same answer whichever triangle's
     # plane equation it is evaluated against, so the surface has no seam along the diagonal itself
