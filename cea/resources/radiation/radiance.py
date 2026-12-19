@@ -147,19 +147,14 @@ class CEADaySim:
                "lower_diffuse_threshold 2\n"
 
     def execute_epw2wea(self, epw_weather_path, ground_reflectance=0.2):
-        command = f'epw2wea "{epw_weather_path}" "{self.wea_weather_path}"'
-
-        # get site information from stdout of epw2wea
-        epw2wea_result = self.run_cmd(command, self.daysim_dir)
-        site_headers = epw2wea_result
-
-        epw2wea_output = site_headers.replace('\r', '')
-        self.site_info = f"{epw2wea_output}\n" \
+        # Convert EPW to WEA in pure Python to avoid DAYSIM's epw2wea 200-char path buffer crash (#4080).
+        site_headers = epw_to_wea(epw_weather_path, self.wea_weather_path)
+        self.site_info = f"{site_headers}\n" \
                          f"ground_reflectance {ground_reflectance}\n"
 
         # Save info of original epw file
         weather_info_path = os.path.join(self.common_inputs, "weather_info.txt")
-        with open(weather_info_path, "w") as weather_info:
+        with open(weather_info_path, "w", newline="\n") as weather_info:
             weather_info.write(f'# Original epw file: {epw_weather_path}')
             weather_info.write(self.site_info)
 
@@ -498,6 +493,79 @@ class RadSurface(object):
                   f"{num_of_points}\n" \
                   f"{points}\n"
         return surface
+
+
+def epw_to_wea(epw_weather_path: str, wea_weather_path: str) -> str:
+    """Convert an EnergyPlus Weather (``.epw``) file to a DAYSIM/Radiance ``.wea`` file.
+
+    Replaces DAYSIM's ``epw2wea`` C binary, which copies both file paths into fixed 200-byte
+    stack buffers with unchecked ``strcpy`` and traps on long paths (see #4080). Produces the
+    standard ``.wea`` format consumed by both DAYSIM's ``ds_illum`` and upstream Radiance's
+    ``gendaymtx``.
+
+    :param str epw_weather_path: Path to input ``.epw`` weather file.
+    :param str wea_weather_path: Path to output ``.wea`` weather file.
+    :return: Site header block matching ``epw2wea`` stdout (west-positive longitude/timezone).
+    :rtype: str
+    """
+    with open(epw_weather_path, encoding="utf-8", errors="replace", newline="") as epw_file:
+        reader = csv.reader(epw_file)
+        location_row = next(reader, None)
+        if not location_row or location_row[0].strip() != "LOCATION":
+            raise ValueError(f"epw_to_wea: {epw_weather_path} does not start with a LOCATION header")
+
+        city = location_row[1].strip()
+        country = location_row[3].strip()
+        latitude = location_row[6].strip()
+        longitude = float(location_row[7])
+        time_zone = float(location_row[8])
+        elevation = location_row[9].strip()
+
+        lon_str = f"{-longitude:.2f}"
+        tz_header_str = f"{-15.0 * time_zone:.2f}"
+        tz_wea_str = f"{-15.0 * int(time_zone):.0f}" if time_zone.is_integer() else f"{-15.0 * time_zone:.2f}"
+
+        site_headers = (
+            f"place {city}_{country}\n"
+            f"latitude {latitude}\n"
+            f"longitude {lon_str}\n"
+            f"time_zone {tz_header_str}\n"
+            f"site_elevation {elevation}\n"
+            "weather_data_file_units 1\n"
+        )
+        wea_header = (
+            f"place {city}_{country}\n"
+            f"latitude {latitude}\n"
+            f"longitude {lon_str}\n"
+            f"time_zone {tz_wea_str}\n"
+            f"site_elevation {elevation}\n"
+            "weather_data_file_units 1\n"
+        )
+
+        # Skip EPW header lines 2-7 (6 lines), then read line 8 (DATA PERIODS).
+        for _ in range(6):
+            next(reader, None)
+        data_periods = next(reader, None)
+        if not data_periods or len(data_periods) < 3:
+            raise ValueError(f"epw_to_wea: {epw_weather_path} is missing a valid DATA PERIODS header")
+
+        records_per_hour = int(data_periods[2])
+        minute = 60 if records_per_hour == 1 else records_per_hour
+        half_step_hours = minute * (0.5 / 60.0)
+
+        with open(wea_weather_path, "w", encoding="utf-8", newline="\n") as wea_file:
+            wea_file.write(wea_header)
+            for row in reader:
+                if not row:
+                    continue
+                month = int(row[1])
+                day = int(row[2])
+                hour = int(row[3])
+                dir_norm_rad = float(row[14])
+                dif_hor_rad = float(row[15])
+                wea_file.write(f"{month} {day} {hour - half_step_hours:.3f} {dir_norm_rad:.0f} {dif_hor_rad:.0f}\n")
+
+    return site_headers
 
 
 def calc_transmissivity(G_value):
