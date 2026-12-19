@@ -9,7 +9,8 @@ This document outlines strategies for integrating DAYSIM and CRAX C++ binaries i
 ### DAYSIM Integration
 - CEA expects pre-compiled binaries in `cea/resources/radiation/bin/{platform}/`
 - Detection logic in `daysim.py:32-158` searches for required binaries
-- Required binaries: `{"ds_illum", "epw2wea", "gen_dc", "oconv", "radfiles2daysim", "rtrace_dc"}`
+- Required binaries: `{"ds_illum", "gen_dc", "oconv", "radfiles2daysim", "rtrace_dc"}`
+- `epw2wea` is still built, but only as the reference for `cea/tests/test_epw_to_wea.py`; CEA converts weather files in Python
 - Required libraries: `{"rayinit.cal", "isotrop_sky.cal"}`
 
 ### CRAX Integration  

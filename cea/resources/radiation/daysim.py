@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from cea.inputlocator import InputLocator
     from cea.resources.radiation.radiance import CEADaySim
 
-REQUIRED_BINARIES = {"ds_illum", "epw2wea", "gen_dc", "oconv", "radfiles2daysim", "rtrace_dc"}
+REQUIRED_BINARIES = {"ds_illum", "gen_dc", "oconv", "radfiles2daysim", "rtrace_dc"}
 
 
 class GridSize(NamedTuple):
