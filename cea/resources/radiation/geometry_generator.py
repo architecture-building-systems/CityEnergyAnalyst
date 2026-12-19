@@ -871,29 +871,70 @@ class ElevationMap(object):
         return ElevationMap(new_elevation_map, new_x_coords, new_y_coords, self.x_size, self.y_size, self.nodata)
 
     def generate_tin(self, tolerance=1e-6):
-        """generates a 3D mesh from the elevation raster map.
+        """generates a deterministic 3D mesh from the regular elevation raster grid.
 
-        :param tolerance: The minimal surface area of each triangulated face. 
-            Any faces smaller than the tolerance will be deleted. Defaults to `1e-6`.
+        Each valid 2x2 cell is split along the same fixed ``(1, 0)-(0, 1)`` diagonal used by
+        `elevation_at_point`, emitted in row-major order with upward (+Z) triangle winding.
+        This avoids handing a cocircular regular grid to `scipy.spatial.Delaunay`, whose
+        tie-breaking and simplex ordering can vary across platforms/builds and introduce
+        residual cross-OS radiation differences in `radiance_geometry.rad` (see #4080).
+
+        :param tolerance: The minimal surface area of each triangulated face.
+            Any faces smaller than or equal to the tolerance will be deleted. Defaults to `1e-6`.
         :type tolerance: float, optional
         :return: a list of OCCface triangles representing the 3D mesh of the terrain.
         :rtype: list[OCCface]
         """
-        # Ignore no data values from raster
-        y_index, x_index = np.nonzero(self.elevation_map != self.nodata)
-        _x_coords = self.x_coords[x_index]
-        _y_coords = self.y_coords[y_index]
+        elev = self.elevation_map
+        nrows, ncols = elev.shape
+        if nrows < 2 or ncols < 2:
+            return []
 
-        raster_points = ((x, y, z) for x, y, z in zip(_x_coords, _y_coords, self.elevation_map[y_index, x_index]))
+        valid = ~np.isnan(elev)
+        if self.nodata is not None and not (isinstance(self.nodata, float) and math.isnan(self.nodata)):
+            valid &= elev != self.nodata
 
-        tin_occface_list = construct.delaunay3d(raster_points, tolerance=tolerance)
+        tin_occface_list = []
+        for row in range(nrows - 1):
+            for col in range(ncols - 1):
+                c00 = (row, col)
+                c10 = (row, col + 1)
+                c01 = (row + 1, col)
+                c11 = (row + 1, col + 1)
+                cell_corners = (c00, c10, c01, c11)
+                valid_corners = [c for c in cell_corners if valid[c]]
+
+                if len(valid_corners) == 4:
+                    # Match `elevation_at_point`'s fixed diagonal from (1, 0) to (0, 1).
+                    candidates = ((c00, c10, c01), (c10, c11, c01))
+                elif len(valid_corners) == 3:
+                    candidates = (tuple(valid_corners),)
+                else:
+                    continue
+
+                for (r0, c0), (r1, c1), (r2, c2) in candidates:
+                    p0 = (float(self.x_coords[c0]), float(self.y_coords[r0]), float(elev[r0, c0]))
+                    p1 = (float(self.x_coords[c1]), float(self.y_coords[r1]), float(elev[r1, c1]))
+                    p2 = (float(self.x_coords[c2]), float(self.y_coords[r2]), float(elev[r2, c2]))
+
+                    ux, uy, uz = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+                    vx, vy, vz = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
+                    cx = uy * vz - uz * vy
+                    cy = uz * vx - ux * vz
+                    cz = ux * vy - uy * vx
+                    if cz < 0:
+                        p1, p2 = p2, p1
+
+                    area = 0.5 * math.sqrt(cx * cx + cy * cy + cz * cz)
+                    if area > tolerance:
+                        tin_occface_list.append(construct.make_polygon([p0, p1, p2]))
 
         return tin_occface_list
 
     def elevation_at_point(self, x: float, y: float) -> float | None:
         """The terrain elevation at (x, y), found directly by indexing the regular raster grid.
 
-        `generate_tin` (above) hands the same points to `scipy.spatial.Delaunay`, triangulated on (x, y) alone.
+        Previously `generate_tin` handed the same points to `scipy.spatial.Delaunay`, triangulated on (x, y) alone.
         For a *regular* grid -- which a raster always is -- every 2x2 cell of points is exactly cocircular in
         (x, y), a textbook Delaunay degeneracy: both diagonals are equally valid, so which one Qhull picks comes
         down to floating-point tie-breaking that differs across builds/platforms. `burn_buildings` then ray-casts
@@ -903,10 +944,10 @@ class ElevationMap(object):
         follow-up: this is what a fixed wall mesh surfaced as the next-largest source of cross-OS drift).
 
         This sidesteps the ambiguity instead of resolving it: a regular grid's triangulation is a solved problem
-        that needs no library at all. Each cell is split along a *fixed* diagonal (from its (x, y) corner to the
-        diagonally opposite one), and (x, y) is linearly interpolated within whichever of the two resulting
-        triangles contains it -- the same piecewise-linear terrain surface `generate_tin` + the OCC ray-cast
-        compute today, without leaving the diagonal choice to a triangulator's floating-point tie-break.
+        that needs no library at all. Each cell is split along a *fixed* diagonal (matching `generate_tin`), and
+        (x, y) is linearly interpolated within whichever of the two resulting triangles contains it -- the same
+        piecewise-linear terrain surface `generate_tin` + the OCC ray-cast compute, without leaving the diagonal
+        choice to a triangulator's floating-point tie-break.
 
         Neither this nor `generate_tin` picks a cell's diagonal based on the terrain's actual shape --
         `Delaunay(np.array([u, v]).T)` triangulates (x, y) alone, never seeing z -- so on steep terrain either
@@ -930,7 +971,7 @@ class ElevationMap(object):
         if any(z == self.nodata for z in corners.values()):
             return None
         tx, ty = fx - col, fy - row
-        # the fixed diagonal runs from (0, 0) to (1, 1)
+        # the fixed diagonal runs from (1, 0) to (0, 1)
         triangle = ((0, 0), (1, 0), (0, 1)) if tx + ty <= 1 else ((1, 0), (1, 1), (0, 1))
         (u0, v0), (u1, v1), (u2, v2) = triangle
         z0, z1, z2 = (corners[p] for p in triangle)

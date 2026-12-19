@@ -18,8 +18,9 @@ by construction.
 
 import numpy as np
 import pytest
+from py4design.py3dmodel import calculate, construct, fetch
 
-from cea.resources.radiation.geometry_generator import ElevationMap
+from cea.resources.radiation.geometry_generator import ElevationMap, calc_intersection
 
 
 def grid(values, x_size=2.0, y_size=2.0, nodata=-9999.0):
@@ -80,3 +81,53 @@ def test_two_triangles_of_a_cell_agree_exactly_on_their_shared_diagonal():
     just_above = em.elevation_at_point(1.0 + 1e-9, 1.0 + 1e-9)
     assert on_diagonal == pytest.approx(just_below, abs=1e-6)
     assert on_diagonal == pytest.approx(just_above, abs=1e-6)
+
+
+def test_generate_tin_triangle_count_and_upward_normals():
+    values = [[1.0, 2.0, 3.0], [2.0, 3.5, 4.0], [3.0, 4.0, 5.0]]
+    south_up = grid(values, x_size=2.0, y_size=2.0)
+    north_up = grid(values, x_size=2.0, y_size=-2.0)
+
+    for em in (south_up, north_up):
+        tin = em.generate_tin()
+        assert len(tin) == 2 * (3 - 1) * (3 - 1)
+        for face in tin:
+            assert calculate.face_normal(face)[2] > 0
+
+
+def test_generate_tin_is_deterministic_across_calls():
+    em = grid([[0.0, 3.0, 1.0], [1.0, 9.0, 2.0], [2.0, 4.0, 5.0]], x_size=2.0)
+    pts1 = [fetch.points_frm_occface(f) for f in em.generate_tin()]
+    pts2 = [fetch.points_frm_occface(f) for f in em.generate_tin()]
+    assert pts1 == pts2
+
+
+def test_generate_tin_matches_elevation_at_point_on_sloped_cell():
+    em = grid([[0.0, 4.0], [2.0, 10.0]], x_size=2.0, y_size=2.0)
+    shell = construct.make_shell(em.generate_tin())
+
+    for x, y in ((0.4, 0.4), (1.6, 1.6), (0.3, 1.2), (1.2, 0.3)):
+        inter_pt, _ = calc_intersection(shell, (x, y, 0.0), (0, 0, 1), 1e-6)
+        assert inter_pt is not None
+        assert inter_pt.Z() == pytest.approx(em.elevation_at_point(x, y), abs=1e-9)
+
+
+def test_generate_tin_handles_nodata_and_none_nodata():
+    # One nodata corner -> 3 valid corners -> 1 triangle
+    one_hole = grid([[1.0, 2.0], [3.0, -9999.0]], x_size=2.0, nodata=-9999.0)
+    assert len(one_hole.generate_tin()) == 1
+
+    # Two nodata corners -> 2 valid corners -> 0 triangles
+    two_holes = grid([[1.0, -9999.0], [3.0, -9999.0]], x_size=2.0, nodata=-9999.0)
+    assert len(two_holes.generate_tin()) == 0
+
+    # nodata=None -> all corners valid -> 2 triangles
+    no_nodata = grid([[1.0, 2.0], [3.0, 4.0]], x_size=2.0, nodata=None)
+    assert len(no_nodata.generate_tin()) == 2
+
+
+def test_generate_tin_filters_by_tolerance():
+    # Each triangle of a 2x2 cell with spacing 2.0 has area 2.0
+    em = grid([[0.0, 0.0], [0.0, 0.0]], x_size=2.0, y_size=2.0)
+    assert len(em.generate_tin(tolerance=1.99)) == 2
+    assert len(em.generate_tin(tolerance=2.0)) == 0
