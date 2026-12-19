@@ -510,35 +510,35 @@ def epw_to_wea(epw_weather_path: str, wea_weather_path: str) -> str:
     """
     with open(epw_weather_path, encoding="utf-8", errors="replace", newline="") as epw_file:
         reader = csv.reader(epw_file)
-        location_row = next(reader, None)
-        if not location_row or location_row[0].strip() != "LOCATION":
+        site_row = next(reader, None)
+        if not site_row or site_row[0].strip() != "LOCATION":
             raise ValueError(f"epw_to_wea: {epw_weather_path} does not start with a LOCATION header")
 
-        city = location_row[1].strip()
-        country = location_row[3].strip()
-        latitude = location_row[6].strip()
-        longitude = float(location_row[7])
-        time_zone = float(location_row[8])
-        elevation = location_row[9].strip()
+        station_name = site_row[1].strip()
+        station_region = site_row[3].strip()
+        epw_lat = site_row[6].strip()
+        epw_lon = float(site_row[7])
+        tz_hours = float(site_row[8])
+        epw_elev = site_row[9].strip()
 
-        lon_str = f"{-longitude:.2f}"
-        tz_header_str = f"{-15.0 * time_zone:.2f}"
-        tz_wea_str = f"{-15.0 * int(time_zone):.0f}" if time_zone.is_integer() else f"{-15.0 * time_zone:.2f}"
+        lon_str = f"{-epw_lon:.2f}"
+        tz_header_str = f"{-15.0 * tz_hours:.2f}"
+        tz_wea_str = f"{-15.0 * int(tz_hours):.0f}" if tz_hours.is_integer() else f"{-15.0 * tz_hours:.2f}"
 
         site_headers = (
-            f"place {city}_{country}\n"
-            f"latitude {latitude}\n"
+            f"place {station_name}_{station_region}\n"
+            f"latitude {epw_lat}\n"
             f"longitude {lon_str}\n"
             f"time_zone {tz_header_str}\n"
-            f"site_elevation {elevation}\n"
+            f"site_elevation {epw_elev}\n"
             "weather_data_file_units 1\n"
         )
         wea_header = (
-            f"place {city}_{country}\n"
-            f"latitude {latitude}\n"
+            f"place {station_name}_{station_region}\n"
+            f"latitude {epw_lat}\n"
             f"longitude {lon_str}\n"
             f"time_zone {tz_wea_str}\n"
-            f"site_elevation {elevation}\n"
+            f"site_elevation {epw_elev}\n"
             "weather_data_file_units 1\n"
         )
 
@@ -546,7 +546,7 @@ def epw_to_wea(epw_weather_path: str, wea_weather_path: str) -> str:
         for _ in range(6):
             next(reader, None)
         data_periods = next(reader, None)
-        if not data_periods or len(data_periods) < 3:
+        if not data_periods or len(data_periods) < 3 or data_periods[0].strip() != "DATA PERIODS":
             raise ValueError(f"epw_to_wea: {epw_weather_path} is missing a valid DATA PERIODS header")
 
         records_per_hour = int(data_periods[2])

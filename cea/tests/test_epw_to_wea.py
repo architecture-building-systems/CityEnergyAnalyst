@@ -27,6 +27,8 @@ def test_epw_to_wea_matches_daysim_binary(epw_path):
         short_epw = os.path.join(short_dir, "in.epw")
         bin_wea = os.path.join(short_dir, "bin.wea")
         py_wea = os.path.join(short_dir, "py.wea")
+        if max(len(short_epw.encode()), len(bin_wea.encode())) >= 199:
+            pytest.skip("Temporary directory path too long for epw2wea's 200-byte C buffer")
         shutil.copy2(epw_path, short_epw)
 
         proc = subprocess.run([epw2wea_bin, short_epw, bin_wea], capture_output=True, check=True)
@@ -68,6 +70,26 @@ def test_epw_to_wea_rejects_invalid_header(tmp_path):
     out_wea = tmp_path / "out.wea"
 
     with pytest.raises(ValueError, match="LOCATION"):
+        epw_to_wea(str(bad_epw), str(out_wea))
+
+
+def test_epw_to_wea_rejects_missing_data_periods_header(tmp_path):
+    data_row = ",".join(["2005", "1", "1", "1", "60"] + ["0"] * 30)
+    lines = [
+        "LOCATION,TestCity,-,CH,MN7,999,47.0,8.5,1,400",
+        "DESIGN CONDITIONS,0",
+        "TYPICAL/EXTREME PERIODS,0",
+        "GROUND TEMPERATURES,0",
+        "HOLIDAYS/DAYLIGHT SAVINGS,No,0,0,0",
+        "COMMENTS 1,",
+        "COMMENTS 2,",
+        data_row,
+    ]
+    bad_epw = tmp_path / "missing_data_periods.epw"
+    bad_epw.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    out_wea = tmp_path / "out.wea"
+
+    with pytest.raises(ValueError, match="DATA PERIODS"):
         epw_to_wea(str(bad_epw), str(out_wea))
 
 
