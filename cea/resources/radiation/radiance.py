@@ -509,7 +509,8 @@ def epw_to_wea(epw_weather_path: str, wea_weather_path: str) -> str:
     :rtype: str
     """
     with open(epw_weather_path, encoding="utf-8", errors="replace", newline="") as epw_file:
-        reader = csv.reader(epw_file)
+        # EPW fields are not quoted: a stray '"' in a header comment must not swallow the following lines.
+        reader = csv.reader(epw_file, quoting=csv.QUOTE_NONE)
         site_row = next(reader, None)
         if not site_row or site_row[0].strip() != "LOCATION":
             raise ValueError(f"epw_to_wea: {epw_weather_path} does not start with a LOCATION header")
@@ -523,6 +524,8 @@ def epw_to_wea(epw_weather_path: str, wea_weather_path: str) -> str:
 
         lon_str = f"{-epw_lon:.2f}"
         tz_header_str = f"{-15.0 * tz_hours:.2f}"
+        # epw2wea truncates half-hour time zones in the .wea header (UTC+5:30 -> -75); write the exact value instead.
+        # ds_illum takes the time zone from the project header and only checks this one for a mismatch warning.
         tz_wea_str = f"{-15.0 * int(tz_hours):.0f}" if tz_hours.is_integer() else f"{-15.0 * tz_hours:.2f}"
 
         site_headers = (

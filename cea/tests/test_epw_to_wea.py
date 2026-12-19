@@ -93,6 +93,23 @@ def test_epw_to_wea_rejects_missing_data_periods_header(tmp_path):
         epw_to_wea(str(bad_epw), str(out_wea))
 
 
+@pytest.mark.parametrize("comments", [
+    ('COMMENTS 1,"unbalanced', "COMMENTS 2,"),
+    ('COMMENTS 1,"opened here', 'COMMENTS 2,closed here"'),
+], ids=["unbalanced", "spans_two_lines"])
+def test_epw_to_wea_ignores_quotes_in_header_comments(tmp_path, comments):
+    lines = WEATHER_FILES[0].read_text(encoding="utf-8", errors="replace").splitlines()
+    clean_epw = tmp_path / "clean.epw"
+    clean_epw.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    lines[5:7] = comments
+    quoted_epw = tmp_path / "quoted.epw"
+    quoted_epw.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    clean_wea, quoted_wea = tmp_path / "clean.wea", tmp_path / "quoted.wea"
+    assert epw_to_wea(str(quoted_epw), str(quoted_wea)) == epw_to_wea(str(clean_epw), str(clean_wea))
+    assert quoted_wea.read_bytes() == clean_wea.read_bytes()
+
+
 def test_execute_epw2wea_does_not_invoke_subprocess(tmp_path):
     staging = tmp_path / "staging"
     dummy_bin = tmp_path / "no_binaries_here"
