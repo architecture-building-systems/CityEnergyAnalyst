@@ -1,26 +1,22 @@
 """`ElevationMap.elevation_at_point` should not need scipy's Delaunay to answer "what is the
 terrain elevation here" -- the raster is already a regular grid.
 
-`generate_tin` hands the same (x, y) points to `scipy.spatial.Delaunay`, triangulated on (x, y)
-alone. Every 2x2 cell of a regular grid is exactly cocircular in (x, y) -- a textbook Delaunay
-degeneracy, where both diagonals are equally valid and the choice comes down to floating-point
-tie-breaking that can differ across platforms/builds. `burn_buildings` then ray-casts a single
-point (a building's footprint centroid) against that triangulation, so whenever the centroid
-falls in a cell whose diagonal choice differs, the *whole* building's elevation shifts -- see
-#4080's follow-up, where fixing the wall mesh surfaced this as the next-largest source of
-cross-OS drift, with buildings shifting a few cm vertically (identically across every one of
-their sensors) between platforms.
+Every 2x2 cell of a regular grid is exactly cocircular in (x, y) -- a textbook Delaunay degeneracy,
+where both diagonals are equally valid and the choice comes down to floating-point tie-breaking that
+can differ across platforms/builds. A building takes its elevation from a single point, so a
+different diagonal there shifts the *whole* building vertically (see #4080).
 
-`elevation_at_point` sidesteps the ambiguity instead of resolving it: a regular grid's
-triangulation needs no library, since splitting each cell along a fixed diagonal is unambiguous
-by construction.
+`elevation_at_point` and `generate_tin` sidestep the ambiguity by splitting each cell along the same
+fixed diagonal. Only the gaps left by nodata are triangulated by scipy.
 """
 
 import numpy as np
 import pytest
-from py4design.py3dmodel import calculate, construct, fetch
+import shapely
+from py4design.py3dmodel import construct
 
-from cea.resources.radiation.geometry_generator import ElevationMap, calc_intersection
+from cea.resources.radiation.geometry_generator import ElevationMap, burn_buildings, calc_intersection
+from cea.resources.radiation.radiance import RadSurface, create_rad_geometry
 
 
 def grid(values, x_size=2.0, y_size=2.0, nodata=-9999.0):
@@ -29,6 +25,14 @@ def grid(values, x_size=2.0, y_size=2.0, nodata=-9999.0):
     x_coords = np.arange(x) * x_size
     y_coords = np.arange(y) * y_size
     return ElevationMap(values, x_coords, y_coords, x_size, y_size, nodata)
+
+
+def shell(tin):
+    return construct.make_shell([construct.make_polygon(points) for points in tin.tolist()])
+
+
+def normals(tin):
+    return np.cross(tin[:, 1] - tin[:, 0], tin[:, 2] - tin[:, 0])
 
 
 def test_matches_the_flat_case_exactly():
@@ -98,23 +102,20 @@ def test_generate_tin_triangle_count_and_upward_normals():
     for em in (south_up, north_up):
         tin = em.generate_tin()
         assert len(tin) == 2 * (3 - 1) * (3 - 1)
-        for face in tin:
-            assert calculate.face_normal(face)[2] > 0
+        assert (normals(tin)[:, 2] > 0).all()
 
 
 def test_generate_tin_is_deterministic_across_calls():
     em = grid([[0.0, 3.0, 1.0], [1.0, 9.0, 2.0], [2.0, 4.0, 5.0]], x_size=2.0)
-    pts1 = [fetch.points_frm_occface(f) for f in em.generate_tin()]
-    pts2 = [fetch.points_frm_occface(f) for f in em.generate_tin()]
-    assert pts1 == pts2
+    assert np.array_equal(em.generate_tin(), em.generate_tin())
 
 
 def test_generate_tin_matches_elevation_at_point_on_sloped_cell():
     em = grid([[0.0, 4.0], [2.0, 10.0]], x_size=2.0, y_size=2.0)
-    shell = construct.make_shell(em.generate_tin())
+    terrain = shell(em.generate_tin())
 
     for x, y in ((0.4, 0.4), (1.6, 1.6), (0.3, 1.2), (1.2, 0.3)):
-        inter_pt, _ = calc_intersection(shell, (x, y, 0.0), (0, 0, 1), 1e-6)
+        inter_pt, _ = calc_intersection(terrain, (x, y, 0.0), (0, 0, 1), 1e-6)
         assert inter_pt is not None
         assert inter_pt.Z() == pytest.approx(em.elevation_at_point(x, y), abs=1e-9)
 
@@ -145,8 +146,8 @@ def test_generate_tin_bridges_interior_nodata_gap():
     )
     assert em.elevation_at_point(2.0, -2.0) is None
 
-    shell = construct.make_shell(em.generate_tin())
-    inter_pt, _ = calc_intersection(shell, (2.0, -2.0, 0.0), (0, 0, 1), 1e-6)
+    terrain = shell(em.generate_tin())
+    inter_pt, _ = calc_intersection(terrain, (2.0, -2.0, 0.0), (0, 0, 1), 1e-6)
     assert inter_pt is not None
     assert inter_pt.Z() == pytest.approx(5.0)
 
@@ -156,3 +157,54 @@ def test_generate_tin_filters_by_tolerance():
     em = grid([[0.0, 0.0], [0.0, 0.0]], x_size=2.0, y_size=2.0)
     assert len(em.generate_tin(tolerance=1.99)) == 2
     assert len(em.generate_tin(tolerance=2.0)) == 0
+
+
+def test_generate_tin_keeps_the_fixed_diagonal_in_valid_cells_of_a_raster_with_gaps():
+    rng = np.random.RandomState(1)
+    values = rng.uniform(0, 5, (12, 15))
+    complete = grid(values).generate_tin()
+    values[0, :4] = values[5:8, 6:9] = values[3, 12] = -9999.0
+    em = grid(values)
+    tin = em.generate_tin()
+
+    valid = em.valid_samples()
+    full = (valid[:-1, :-1] & valid[:-1, 1:] & valid[1:, :-1] & valid[1:, 1:]).ravel()
+    assert np.array_equal(tin[:2 * full.sum()], complete[np.repeat(full, 2)])
+
+
+def test_generate_tin_covers_the_hull_of_valid_samples_once():
+    values = np.random.RandomState(1).uniform(0, 5, (12, 15))
+    values[0, :4] = values[5:8, 6:9] = values[3, 12] = np.nan
+    em = grid(values)
+    tin = em.generate_tin()
+
+    rows, cols = np.nonzero(em.valid_samples())
+    hull = shapely.MultiPoint(np.stack([em.x_coords[cols], em.y_coords[rows]], axis=1)).convex_hull
+    triangles = shapely.polygons(tin[:, :, :2])
+    assert not np.isnan(tin).any()
+    assert (normals(tin)[:, 2] > 0).all()
+    assert shapely.area(triangles).sum() == pytest.approx(hull.area)
+    assert shapely.union_all(triangles).area == pytest.approx(hull.area)
+
+
+@pytest.mark.parametrize("values", [[[-9999.0] * 3] * 3, [[1.0, 2.0, 3.0], [-9999.0] * 3], [[1.0, 2.0, 3.0]]])
+def test_generate_tin_is_empty_without_an_area_to_cover(values):
+    assert grid(values).generate_tin().shape == (0, 3, 3)
+
+
+@pytest.mark.parametrize("missing", [-9999.0, np.nan])
+def test_burn_buildings_reports_missing_terrain(missing):
+    values = np.full((3, 3), 5.0)
+    values[0, 0] = missing
+    with pytest.raises(ValueError, match="no elevation data"):
+        burn_buildings(shapely.box(0.1, 0.1, 0.5, 0.5), grid(values), 1e-12)
+
+
+def test_terrain_is_written_to_radiance_like_occ_faces(tmp_path):
+    tin = grid([[0.0, 4.0, 1.5], [2.0, 10.0, 3.1]]).generate_tin()
+    path = tmp_path / "geometry.rad"
+    create_rad_geometry(path, tin, None, [], [], None)
+
+    expected = "".join(RadSurface(f"terrain_srf{i}", construct.make_polygon(points), "reflectance0.2").rad()
+                       for i, points in enumerate(tin.tolist()))
+    assert path.read_text() == expected

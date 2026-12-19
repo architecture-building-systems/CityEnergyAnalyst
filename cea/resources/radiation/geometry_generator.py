@@ -24,6 +24,7 @@ from OCC.Core.IntCurvesFace import IntCurvesFace_ShapeIntersector
 from OCC.Core.gp import gp_Pnt, gp_Lin, gp_Ax1, gp_Dir
 from osgeo import osr, gdal
 from py4design import urbangeom
+from scipy.spatial import Delaunay
 from typing import TYPE_CHECKING, List, Tuple, Literal
 
 import cea
@@ -640,14 +641,18 @@ def burn_buildings(geometry: shapely.Polygon,
     if grid_z is not None:
         elevation = grid_z
     else:
-        # fall back to the OCC boolean/mesh path: the footprint centroid falls outside the elevation map's grid,
+        # fall back to the OCC ray-cast path: the footprint centroid falls outside the elevation map's grid,
         # or its cell touches nodata, so there is no clean regular-grid cell to interpolate within.
+        inter_pt = None
         terrain_tin = elevation_map.generate_tin(tolerance)
-        # make shell out of tin_occface_list and create OCC object
-        terrain_shell = construct.make_shell(terrain_tin)
-
-        # project the face_midpt to the terrain and get the elevation
-        inter_pt, inter_face = calc_intersection(terrain_shell, face_midpt, (0, 0, 1), tolerance)
+        if len(terrain_tin) > 0:
+            terrain_shell = construct.make_shell([construct.make_polygon(points) for points in terrain_tin.tolist()])
+            # project the face_midpt to the terrain and get the elevation
+            inter_pt, _ = calc_intersection(terrain_shell, face_midpt, (0, 0, 1), tolerance)
+        if inter_pt is None:
+            raise ValueError(f"Terrain has no elevation data at the building or tree footprint centred on "
+                             f"({face_midpt[0]:.2f}, {face_midpt[1]:.2f}). "
+                             f"Provide a terrain raster without gaps at this location.")
         elevation = inter_pt.Z()
 
     # reconstruct the footprint with the elevation
@@ -870,95 +875,96 @@ class ElevationMap(object):
 
         return ElevationMap(new_elevation_map, new_x_coords, new_y_coords, self.x_size, self.y_size, self.nodata)
 
-    def generate_tin(self, tolerance=1e-6):
-        """generates a 3D mesh from the elevation raster map.
+    def valid_samples(self) -> np.ndarray:
+        """Boolean mask of the raster samples that hold an elevation, i.e. are neither nodata nor NaN."""
+        valid = ~np.isnan(self.elevation_map)
+        if self.nodata is not None:
+            valid &= self.elevation_map != self.nodata
+        return valid
 
-        When the raster has no nodata/NaN holes, each 2x2 cell is split deterministically along
-        the same fixed ``(1, 0)-(0, 1)`` diagonal used by `elevation_at_point`, emitted in
-        row-major order with upward (+Z) triangle winding. This eliminates platform-dependent
-        terrain diagonals from `scipy.spatial.Delaunay` on cocircular regular grids and keeps
-        `generate_tin` consistent with `elevation_at_point` (see #4080).
+    def generate_tin(self, tolerance=1e-6) -> np.ndarray:
+        """generates a triangle mesh of the terrain from the elevation raster map.
 
-        When any raster cell contains nodata/NaN, this falls back to `construct.delaunay3d`
-        over the valid samples so interior nodata gaps remain bridged for `burn_buildings`'s
-        ray-cast fallback.
+        Cells with four valid corners are split along the fixed ``(1, 0)-(0, 1)`` diagonal that
+        `elevation_at_point` interpolates on, in row-major order. Cells touching nodata/NaN are bridged by
+        `_triangulate_gaps`, whose triangles follow those of the valid cells.
 
         :param tolerance: The minimal surface area of each triangulated face.
             Any faces smaller than or equal to the tolerance will be deleted. Defaults to `1e-6`.
         :type tolerance: float, optional
-        :return: a list of OCCface triangles representing the 3D mesh of the terrain.
-        :rtype: list[OCCface]
+        :return: array of shape (number of triangles, 3 vertices, xyz) with vertices wound anticlockwise
+            seen from above, i.e. with upward normals.
+        :rtype: np.ndarray
         """
-        elev = self.elevation_map
-        nrows, ncols = elev.shape
-        if nrows < 2 or ncols < 2:
-            return []
+        ncols = self.elevation_map.shape[1]
+        valid = self.valid_samples()
+        full_cells = valid[:-1, :-1] & valid[:-1, 1:] & valid[1:, :-1] & valid[1:, 1:]
 
-        valid = ~np.isnan(elev)
-        if self.nodata is not None and not (isinstance(self.nodata, float) and math.isnan(self.nodata)):
-            valid &= elev != self.nodata
-
+        # vertices are handled as flat indices into the raster: row * ncols + col
+        row, col = np.nonzero(full_cells)
+        c00 = row * ncols + col
+        c10, c01, c11 = c00 + 1, c00 + ncols, c00 + ncols + 1
+        vertices = np.stack([c00, c10, c01, c10, c11, c01], axis=1).reshape(-1, 3)
         if not valid.all():
-            y_index, x_index = np.nonzero(valid)
-            _x_coords = self.x_coords[x_index]
-            _y_coords = self.y_coords[y_index]
-            raster_points = ((x, y, z) for x, y, z in zip(_x_coords, _y_coords, elev[y_index, x_index]))
-            return construct.delaunay3d(raster_points, tolerance=tolerance)
+            vertices = np.concatenate([vertices, self._triangulate_gaps(valid, full_cells)])
 
-        tin_occface_list = []
-        for row in range(nrows - 1):
-            for col in range(ncols - 1):
-                c00 = (row, col)
-                c10 = (row, col + 1)
-                c01 = (row + 1, col)
-                c11 = (row + 1, col + 1)
+        x, y = np.meshgrid(self.x_coords, self.y_coords)
+        points = np.stack([x, y, self.elevation_map], axis=-1).astype(float).reshape(-1, 3)
+        triangles = points[vertices]
 
-                # Match `elevation_at_point`'s fixed diagonal from (1, 0) to (0, 1).
-                for (r0, c0), (r1, c1), (r2, c2) in ((c00, c10, c01), (c10, c11, c01)):
-                    p0 = (float(self.x_coords[c0]), float(self.y_coords[r0]), float(elev[r0, c0]))
-                    p1 = (float(self.x_coords[c1]), float(self.y_coords[r1]), float(elev[r1, c1]))
-                    p2 = (float(self.x_coords[c2]), float(self.y_coords[r2]), float(elev[r2, c2]))
+        normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+        downward = normals[:, 2] < 0
+        triangles[downward] = triangles[downward][:, [0, 2, 1]]
 
-                    ux, uy, uz = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
-                    vx, vy, vz = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
-                    cx = uy * vz - uz * vy
-                    cy = uz * vx - ux * vz
-                    cz = ux * vy - uy * vx
-                    if cz < 0:
-                        p1, p2 = p2, p1
+        return triangles[0.5 * np.linalg.norm(normals, axis=1) > tolerance]
 
-                    area = 0.5 * math.sqrt(cx * cx + cy * cy + cz * cz)
-                    if area > tolerance:
-                        tin_occface_list.append(construct.make_polygon([p0, p1, p2]))
+    def _triangulate_gaps(self, valid: np.ndarray, full_cells: np.ndarray) -> np.ndarray:
+        """Triangles bridging the nodata gaps inside the convex hull of the valid samples.
 
-        return tin_occface_list
+        Every fully valid cell is a pair of triangles in any Delaunay triangulation of the samples (no other
+        sample lies within its circumcircle), so dropping those pairs leaves exactly the gaps, sharing their
+        edges with the cells that `generate_tin` splits itself.
+
+        Samples around a gap are often cocircular too, which would leave the choice of triangles to
+        floating-point tie-breaking that differs between platforms. A fixed, tiny shift of the samples (used to
+        choose the triangles only, not in their coordinates) settles those ties the same way everywhere.
+
+        :return: flat raster indices of the triangle vertices, shape (number of triangles, 3)
+        """
+        row, col = np.nonzero(valid)
+        if len(row) < 3:
+            return np.empty((0, 3), dtype=int)
+
+        cell_size = np.abs([self.x_size, self.y_size])
+        samples = np.stack([col, row], axis=1) * (cell_size / cell_size.max())
+        samples += np.random.RandomState(0).uniform(-1e-4, 1e-4, samples.shape)
+        # sorted, since the order of simplices is not guaranteed either
+        simplices = np.sort(Delaunay(samples).simplices, axis=1)
+        simplices = simplices[np.lexsort(simplices.T[::-1])]
+
+        r, c = row[simplices], col[simplices]
+        r_min, c_min = r.min(axis=1), c.min(axis=1)
+        within_one_cell = (np.ptp(r, axis=1) == 1) & (np.ptp(c, axis=1) == 1)
+        in_full_cell = within_one_cell.copy()
+        in_full_cell[within_one_cell] = full_cells[r_min[within_one_cell], c_min[within_one_cell]]
+        # samples in line on the hull only form a triangle because of the shift
+        in_line = ((c[:, 1] - c[:, 0]) * (r[:, 2] - r[:, 0]) == (c[:, 2] - c[:, 0]) * (r[:, 1] - r[:, 0]))
+
+        keep = ~in_full_cell & ~in_line
+        return r[keep] * valid.shape[1] + c[keep]
 
     def elevation_at_point(self, x: float, y: float) -> float | None:
         """The terrain elevation at (x, y), found directly by indexing the regular raster grid.
 
-        Previously `generate_tin` handed the same points to `scipy.spatial.Delaunay`, triangulated on (x, y) alone.
-        For a *regular* grid -- which a raster always is -- every 2x2 cell of points is exactly cocircular in
-        (x, y), a textbook Delaunay degeneracy: both diagonals are equally valid, so which one Qhull picks comes
-        down to floating-point tie-breaking that differs across builds/platforms. `burn_buildings` then ray-casts
-        a single point (the building's footprint centroid) against that triangulation, so whenever the centroid
-        falls in a cell whose diagonal choice differs, the *whole* building's elevation -- and everything built
-        on top of it -- shifts by however much the terrain's two possible diagonals disagree there (see #4080's
-        follow-up: this is what a fixed wall mesh surfaced as the next-largest source of cross-OS drift).
+        (x, y) is linearly interpolated within whichever of its cell's two triangles contains it, so the result
+        lies on the surface made by `generate_tin`, which splits cells along the same *fixed* diagonal. Do not
+        replace either with a Delaunay triangulation of the raster: the corners of a regular cell are cocircular,
+        so both diagonals are equally valid and the choice comes down to floating-point tie-breaking that differs
+        across platforms, shifting whole buildings vertically (see #4080).
 
-        This sidesteps the ambiguity instead of resolving it: a regular grid's triangulation is a solved problem
-        that needs no library at all. Each cell is split along a *fixed* diagonal (matching `generate_tin`), and
-        (x, y) is linearly interpolated within whichever of the two resulting triangles contains it -- the same
-        piecewise-linear terrain surface `generate_tin` + the OCC ray-cast compute, without leaving the diagonal
-        choice to a triangulator's floating-point tie-break.
-
-        Neither this nor `generate_tin` picks a cell's diagonal based on the terrain's actual shape --
-        `Delaunay(np.array([u, v]).T)` triangulates (x, y) alone, never seeing z -- so on steep terrain either
-        diagonal is already just an approximation of the true surface within that cell, and a fixed choice is no
-        more or less accurate than an arbitrary one was. What changes is that the old arbitrary choice was exactly
-        where the platform-dependent drift came from, and how much it could have cost scales with local relief:
-        measured on synthetic grids at increasing slope, the two diagonals of one cell can disagree by roughly
-        0.1-2m at gentle (~2%, Zug-like) slopes, but tens of metres at steep (>30%) ones. A finer terrain raster
-        narrows that gap for either approach; this fix only removes the part of it that varied by platform.
+        The diagonal does not follow the terrain's actual shape, so on steep terrain it is only an approximation
+        of the surface within the cell: the two possible diagonals of one cell can disagree by roughly 0.1-2m at
+        gentle (~2%) slopes, but by tens of metres at steep (>30%) ones. A finer terrain raster narrows that gap.
 
         :return: the elevation at (x, y), or ``None`` if (x, y) falls outside the grid or its cell touches
             nodata -- the caller should fall back to `generate_tin` + `calc_intersection` in that case.
@@ -1045,7 +1051,7 @@ def geometry_main(config: cea.config.Configuration,
                   terrain_raster: gdal.Dataset, 
                   architecture_wwr_df: pd.DataFrame, 
                   geometry_pickle_dir: str,
-                  ) -> Tuple[List[TopoDS_Face], 
+                  ) -> Tuple[np.ndarray, 
                              List[str], 
                              List[str], 
                              List[List[TopoDS_Face]]]:
@@ -1066,8 +1072,8 @@ def geometry_main(config: cea.config.Configuration,
     :type architecture_wwr_df: pd.DataFrame
     :param geometry_pickle_dir: directory where building 3D geometry data is stored.
     :type geometry_pickle_dir: str
-    :return: a list of OCCface triangles representing the 3D mesh of the terrain.
-    :rtype: list[OCCface]
+    :return: triangles of the terrain mesh, see `ElevationMap.generate_tin`.
+    :rtype: np.ndarray
     :return: names of analyzed buildings within the scenario.
     :rtype: list[str]
     :return: names of surrounding buildings within the scenario.
@@ -1133,7 +1139,7 @@ if __name__ == '__main__':
     geometry_buildings.extend(footprint)
     geometry_buildings.extend(walls_s)
     geometry_buildings.extend(roof_s)
-    normals_terrain = calculate.face_normal_as_edges(geometry_terrain, 5)
+    geometry_terrain = [construct.make_polygon(points) for points in geometry_terrain.tolist()]
     utility.visualise([geometry_terrain, geometry_buildings, geometry_buildings_nonop, walls_intercept],
                       ["GREEN", "WHITE", "BLUE", "RED"])  # install Wxpython
 

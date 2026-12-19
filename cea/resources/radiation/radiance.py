@@ -472,32 +472,38 @@ class RadSurface(object):
 
     def rad(self):
         """
-        Returns surface information as Radiance string format.
-
-        Format from Radiance manual:
-        `modifier` `type` `identifier`
-        `number of string arguments` `string arguments`
-        `number of integer arguments` `integer arguments`
-        `number of decimal arguments` `decimal arguments`
-
-        In this case,
-        `modifier` would be the name of the material
-        `type` would be 'polygon'
-        there will be no string or integer arguments
-        decimal arguments would be points of vertices
-
         :returns str: The surface written into radiance readable string.
         """
+        return polygon_to_rad(self.name, self.points, self.material)
 
-        num_of_points = len(self.points) * 3
-        points = "\n".join([f"{point[0]}  {point[1]}  {point[2]}" for point in self.points])
 
-        surface = f"{self.material} polygon {self.name}\n" \
-                  f"0\n" \
-                  f"0\n" \
-                  f"{num_of_points}\n" \
-                  f"{points}\n"
-        return surface
+def polygon_to_rad(name, points, material):
+    """
+    Returns a polygon as Radiance string format.
+
+    Format from Radiance manual:
+    `modifier` `type` `identifier`
+    `number of string arguments` `string arguments`
+    `number of integer arguments` `integer arguments`
+    `number of decimal arguments` `decimal arguments`
+
+    In this case,
+    `modifier` would be the name of the material
+    `type` would be 'polygon'
+    there will be no string or integer arguments
+    decimal arguments would be points of vertices
+
+    :param str name: Name of surface
+    :param points: xyz coordinates of each vertex
+    :param str material: Name of material
+    :returns str: The surface written into radiance readable string.
+    """
+    vertices = "\n".join([f"{point[0]}  {point[1]}  {point[2]}" for point in points])
+    return f"{material} polygon {name}\n" \
+           f"0\n" \
+           f"0\n" \
+           f"{len(points) * 3}\n" \
+           f"{vertices}\n"
 
 
 def calc_transmissivity(G_value):
@@ -573,12 +579,6 @@ def add_rad_mat(daysim_mat_file, ageometry_table):
 
 def create_rad_geometry(file_path, geometry_terrain, building_surface_properties, zone_building_names,
                         surroundings_building_names, geometry_pickle_dir):
-    def terrain_to_radiance(tin_occface_terrain):
-        for num, occ_face in enumerate(tin_occface_terrain):
-            surface_name = f"terrain_srf{num}"
-            material_name = "reflectance0.2"
-            yield RadSurface(surface_name, occ_face, material_name)
-
     def zone_building_to_radiance(building_properties, surface_properties):
         name = building_properties.name
 
@@ -617,8 +617,9 @@ def create_rad_geometry(file_path, geometry_terrain, building_surface_properties
             yield RadSurface(surface_name, occ_face, "reflectance0.2")
 
     with open(file_path, "w", newline="\n") as rad_file:
-        for terrain_surface in terrain_to_radiance(geometry_terrain):
-            rad_file.write(terrain_surface.rad())
+        # vertices reversed to match the clockwise order in which `points_frm_occface` returns those of the buildings
+        for num, points in enumerate(geometry_terrain[:, ::-1].tolist()):
+            rad_file.write(polygon_to_rad(f"terrain_srf{num}", points, "reflectance0.2"))
 
         for building_name in zone_building_names:
             building_geometry = BuildingGeometry.load(os.path.join(geometry_pickle_dir, 'zone', building_name))
