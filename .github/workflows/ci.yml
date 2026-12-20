@@ -97,11 +97,11 @@ jobs:
           if-no-files-found: warn
 
   compare-radiation:
-    # Advisory: report sensor mesh / PV selection differences between OSes in the job summary
+    # Enforce identical sensor geometry across OSes; radiation Δ remains advisory in the job summary
+    # Skipped when any tests job fails, since its outputs may be incomplete
     needs: tests
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v7
 
@@ -119,4 +119,4 @@ jobs:
           path: radiation-artifacts
 
       - name: Compare radiation outputs across OSes
-        run: python .github/scripts/compare_radiation.py compare radiation-artifacts
+        run: python .github/scripts/compare_radiation.py compare radiation-artifacts --fail-on-geometry-diff
