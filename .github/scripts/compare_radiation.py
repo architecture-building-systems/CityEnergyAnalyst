@@ -5,8 +5,8 @@ Usage:
     python compare_radiation.py compare <artifacts_dir> [--fail-on-geometry-diff] # compare job: artifacts_dir/radiation-<os>/<scenario>/...
 
 Writes a markdown report to $GITHUB_STEP_SUMMARY (or stdout). Radiation Δ is advisory;
-passing ``--fail-on-geometry-diff`` exits non-zero if any sensor geometry differs, or if the outputs of any OS,
-scenario or building are missing.
+passing ``--fail-on-geometry-diff`` exits non-zero if any sensor geometry differs, or if the geometry of any OS,
+scenario or building is missing or empty. Missing PV outputs are only reported.
 """
 import os
 import shutil
@@ -67,17 +67,19 @@ def _nearest(a: pd.DataFrame, b: pd.DataFrame):
 def _compare_geometry(ref: pd.DataFrame, other: pd.DataFrame):
     """Match each ref sensor to its nearest sensor on the other OS.
 
-    Identical if within tolerance and with the same area, direction and surface categories.
+    Identical if within tolerance and with the same area, direction and surface categories, and if no other ref
+    sensor matches the same sensor.
     """
     if other.empty:
         return {"identical": 0, "moved": len(ref), "max_displacement": float("inf") if len(ref) else 0.0}
     dist, idx = _nearest(ref, other)
     matched = other.iloc[idx]
-    same_area = np.isclose(ref["AREA_m2"].to_numpy(), matched["AREA_m2"].to_numpy(), atol=1e-6)
+    same_area = np.isclose(ref["AREA_m2"].to_numpy(), matched["AREA_m2"].to_numpy(), rtol=0, atol=1e-6)
     same_direction = np.isclose(ref[DIRECTION].to_numpy(), matched[DIRECTION].to_numpy(),
                                 rtol=0, atol=DIRECTION_TOLERANCE).all(axis=1)
     same_category = (ref[CATEGORIES].to_numpy() == matched[CATEGORIES].to_numpy()).all(axis=1)
-    identical = (dist <= COORD_TOLERANCE_M) & same_area & same_direction & same_category
+    unique = ~pd.Series(idx).duplicated(keep=False).to_numpy()
+    identical = (dist <= COORD_TOLERANCE_M) & same_area & same_direction & same_category & unique
     moved = ~identical
     return {"identical": int(identical.sum()), "moved": int(moved.sum()),
             "max_displacement": float(dist[moved].max()) if moved.any() else 0.0}
@@ -192,7 +194,7 @@ def compare(artifacts_dir: Path) -> tuple[str, bool]:
                 sensor_totals.setdefault(scenario, [0, 0, 0, 0])[3] += 1
                 continue
             geom = _compare_geometry(ref_df, other_df)
-            differs = geom["moved"] > 0 or len(ref_df) != len(other_df)
+            differs = geom["moved"] > 0 or len(ref_df) != len(other_df) or ref_df.empty
             sensor_total = sensor_totals.setdefault(scenario, [0, 0, 0, 0])
             sensor_total[:3] = [sensor_total[0] + len(ref_df), sensor_total[1] + geom["moved"],
                                 sensor_total[2] + differs]
