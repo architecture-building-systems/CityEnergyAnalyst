@@ -6,7 +6,8 @@ import tempfile
 import cea_external_tools
 import pytest
 
-from cea.resources.radiation.radiance import CEADaySim, epw_to_wea
+from cea.resources.radiation.epw_to_wea import epw_to_wea
+from cea.resources.radiation.radiance import CEADaySim
 from cea.tests.paths import REPO_ROOT
 
 WEATHER_FILES = [
@@ -138,3 +139,26 @@ def test_execute_epw2wea_does_not_invoke_subprocess(tmp_path):
     assert "ground_reflectance 0.25\n" in cea_daysim.site_info
     weather_info = staging / "common_inputs" / "weather_info.txt"
     assert weather_info.exists()
+
+
+@pytest.mark.parametrize("minute", ["0", "30"])
+def test_weather_readers_ignore_minute_column(tmp_path, minute):
+    from cea.utilities.epwreader import epw_reader
+
+    lines = WEATHER_FILES[0].read_text(encoding="utf-8", errors="replace").splitlines()
+    assert lines[8].split(",")[4] == "60"
+    for i in range(8, len(lines)):
+        fields = lines[i].split(",")
+        fields[4] = minute
+        lines[i] = ",".join(fields)
+    shifted_epw = tmp_path / "shifted.epw"
+    shifted_epw.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    original_wea, shifted_wea = tmp_path / "original.wea", tmp_path / "shifted.wea"
+    epw_to_wea(str(WEATHER_FILES[0]), str(original_wea))
+    epw_to_wea(str(shifted_epw), str(shifted_wea))
+    assert shifted_wea.read_bytes() == original_wea.read_bytes()
+
+    original, shifted = epw_reader(str(WEATHER_FILES[0])), epw_reader(str(shifted_epw))
+    assert (shifted["date"] == original["date"]).all()
+    assert shifted.drop(columns="minute").equals(original.drop(columns="minute"))
