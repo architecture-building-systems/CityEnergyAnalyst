@@ -45,7 +45,8 @@ def epw_reader(weather_path):
                          "Import or fetch the weather file again (e.g. with Weather Helper).")
 
     year = epw_data["year"][0]
-    # Create date range from epw data
+    # Create date range from epw data. The minute column is ignored: EPW sources fill it with 0, 30 or 60
+    # on hourly rows (e.g. Climate.OneBuilding TMYx files for Asia use 30 everywhere).
     date_range = pd.DatetimeIndex(
         pd.to_datetime(dict(year=epw_data.year, month=epw_data.month, day=epw_data.day, hour=epw_data.hour - 1))
     )

@@ -569,6 +569,8 @@ def epw_to_wea(epw_weather_path: str, wea_weather_path: str) -> str:
                     continue
                 month = int(row[1])
                 day = int(row[2])
+                # Ignore the minute field (row[4]): EPW sources fill it with 0, 30 or 60 on hourly rows
+                # (e.g. Climate.OneBuilding TMYx files for Asia use 30 everywhere), so it says nothing about timing.
                 hour = int(row[3])
                 dir_norm_rad = float(row[14])
                 dif_hor_rad = float(row[15])
