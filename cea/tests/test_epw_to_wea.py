@@ -94,6 +94,22 @@ def test_epw_to_wea_rejects_missing_data_periods_header(tmp_path):
         epw_to_wea(str(bad_epw), str(out_wea))
 
 
+@pytest.mark.parametrize("records_per_hour", ["0", "4"])
+def test_epw_to_wea_rejects_non_hourly_data_periods(tmp_path, records_per_hour):
+    lines = WEATHER_FILES[0].read_text(encoding="utf-8", errors="replace").splitlines()
+    data_periods = lines[7].split(",")
+    assert data_periods[0] == "DATA PERIODS"
+    data_periods[2] = records_per_hour
+    lines[7] = ",".join(data_periods)
+    non_hourly_epw = tmp_path / "non_hourly.epw"
+    non_hourly_epw.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    out_wea = tmp_path / "out.wea"
+
+    with pytest.raises(ValueError, match="hourly weather data"):
+        epw_to_wea(str(non_hourly_epw), str(out_wea))
+    assert not out_wea.exists()
+
+
 @pytest.mark.parametrize("comments", [
     ('COMMENTS 1,"unbalanced', "COMMENTS 2,"),
     ('COMMENTS 1,"opened here', 'COMMENTS 2,closed here"'),
