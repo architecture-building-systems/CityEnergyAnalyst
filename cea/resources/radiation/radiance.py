@@ -513,6 +513,7 @@ def epw_to_wea(epw_weather_path: str, wea_weather_path: str) -> str:
     :param str wea_weather_path: Path to output ``.wea`` weather file.
     :return: Site header block matching ``epw2wea`` stdout (west-positive longitude/timezone).
     :rtype: str
+    :raises ValueError: If a required header is missing or the file does not contain hourly data.
     """
     with open(epw_weather_path, encoding="utf-8", errors="replace", newline="") as epw_file:
         # EPW fields are not quoted: a stray '"' in a header comment must not swallow the following lines.
@@ -559,8 +560,13 @@ def epw_to_wea(epw_weather_path: str, wea_weather_path: str) -> str:
             raise ValueError(f"epw_to_wea: {epw_weather_path} is missing a valid DATA PERIODS header")
 
         records_per_hour = int(data_periods[2])
-        minute = 60 if records_per_hour == 1 else records_per_hour
-        half_step_hours = minute * (0.5 / 60.0)
+        if records_per_hour != 1:
+            raise ValueError(
+                f"epw_to_wea: {epw_weather_path} declares {records_per_hour} records per hour in its DATA PERIODS "
+                "header, but CEA needs hourly weather data (1 record per hour)"
+            )
+        # EPW hours mark the end of the interval; .wea timestamps are its midpoint.
+        half_step_hours = 0.5
 
         with open(wea_weather_path, "w", encoding="utf-8", newline="\n") as wea_file:
             wea_file.write(wea_header)
