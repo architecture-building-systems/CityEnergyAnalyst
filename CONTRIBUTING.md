@@ -43,6 +43,20 @@ Thanks for taking the time to contribute! This guide covers what you need to kno
 - GitHub Actions runs unit tests on qualifying source and dependency changes. For non-draft PRs, it also runs the integration suite; check results on the PR page. Documentation-only changes do not trigger this test workflow.
 - A maintainer will review your PR, may ask for changes, and will handle merging (squash merge) once it's ready. See [how to review a pull request](docs/developer/how-to-review-a-pull-request.rst) if you're reviewing others' work.
 
+## Using AI tools
+
+You may use AI coding assistants (Claude, Copilot, ChatGPT, etc.) to help with a contribution. You are still the author, and the same standards apply as for any other PR:
+
+- **Understand and stand behind every line.** You must have read and understood the whole change, and be able to answer review questions about it yourself. "The AI wrote it" is not an answer to a review comment.
+- **Discuss first.** As described in [Before you start](#before-you-start), link an existing issue where the approach was agreed, or open one before submitting. Unsolicited AI-generated PRs with no prior discussion may be closed without detailed review.
+- **Test it in the real environment.** Run the tests in step 4 of [Making a change](#making-a-change) in the Pixi environment, and say in the PR what you ran.
+- **Verify physics and references yourself.** Check every equation, unit and citation against the original source, following the [physics docstring specification](docs/developer/documenting-physics/docstring-specification.md). Never submit a reference you have not confirmed exists and says what the code claims.
+- **Write for humans.** Keep the PR description and review replies short and in your own words; do not paste long AI-generated summaries. Agents must not open PRs, push commits or post comments without you reviewing each one.
+- **Disclose it.** Say in the PR description which tool you used and for what (e.g. "Drafted with Claude; I reviewed and tested the change locally").
+- **Keep the volume reviewable.** Do not open several AI-assisted PRs at once; wait for feedback on one before sending the next.
+
+Maintainers may close PRs that do not meet these points, regardless of whether the code itself is correct.
+
 ## Code style
 
 - Follow the existing naming conventions in the codebase — see the [variable naming guide](docs/tutorials/how-tos/how-to-name-variables.md).
