@@ -61,6 +61,7 @@ dependencies = [
     "xlrd",
     "xlwt",
     "wntr==1.4.0", # Needs to be installed via pip since conda-forge does not provide osx-arm64 builds
+    "six", # wntr <=1.5.0 imports six without declaring it; drop once a release includes usepa/WNTR#590
     "py4design-cea",
     "pyepwmorph>=3,<4",
 
