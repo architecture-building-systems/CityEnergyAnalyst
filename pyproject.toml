@@ -69,7 +69,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-lint = ["ruff"]
+lint = ["ruff==0.16.6"]
 test = ["pytest", "pytest-cov"]
 docs = ["setuptools", "sphinx", "sphinx_rtd_theme", "pytest"]
 dev = [{include-group = "test"}, {include-group = "lint"}, {include-group = "docs"}]
@@ -126,6 +126,9 @@ version = { attr = "cea.__version__" }
 [tool.ruff]
 exclude = ["*.ipynb", "external/"]
 extend-exclude = ["*.pyi"]
+# Explicit ruleset: Ruff 0.16 expanded its defaults from 59 to ~400 rules, so relying on
+# defaults makes `ruff check --fix` rewrite the repo whenever the installed version changes.
+lint.select = ["E4", "E7", "E9", "F"]
 lint.ignore = [
     "E741", # ambiguous variable name (l, O, I)
 ]
