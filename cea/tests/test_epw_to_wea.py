@@ -6,7 +6,8 @@ import tempfile
 import cea_external_tools
 import pytest
 
-from cea.resources.radiation.radiance import CEADaySim, epw_to_wea
+from cea.resources.radiation.epw_to_wea import epw_to_wea
+from cea.resources.radiation.radiance import CEADaySim
 from cea.tests.paths import REPO_ROOT
 
 WEATHER_FILES = [
