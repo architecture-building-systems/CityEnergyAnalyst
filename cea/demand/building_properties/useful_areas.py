@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import numpy as np
+
 from cea.datamanagement.utils import (
     OPTIONAL_VOID_DECK_COLUMNS,
     resolve_enclosed_floors_ag,
@@ -70,15 +72,18 @@ def calc_useful_areas(zone_df: gpd.GeoDataFrame, architecture_df: pd.DataFrame) 
 
 def split_above_and_below_ground_shares(Hs, Ns, occupied_bg, floors_ag, floors_bg):
     """
-    Split conditioned (Hs) and occupied (Ns) shares of ground floor area based on whether the basement
-    conditioned/occupied or not.
-    For simplicity, the same share is assumed for all conditioned/occupied floors (whether above or below ground)
+    Determine conditioned (Hs) and occupied (Ns) shares of above- and below-ground
+    gross floor area based on whether the basement is occupied/conditioned.
+    For simplicity, the same share is assumed for all conditioned/occupied floors
+    (whether above or below ground): above-ground GFA uses Hs/Ns when above-ground
+    floors exist, and below-ground GFA uses Hs/Ns only when below-ground floors exist
+    and ``occupied_bg`` is True.
     """
-    share_ag = floors_ag / (floors_ag + floors_bg * occupied_bg)
-    share_bg = 1 - share_ag
-    Hs_ag = Hs * share_ag
-    Hs_bg = Hs * share_bg
-    Ns_ag = Ns * share_ag
-    Ns_bg = Ns * share_bg
+    has_ag = np.asarray(floors_ag) > 0
+    has_occupied_bg = (np.asarray(floors_bg) > 0) & np.asarray(occupied_bg, dtype=bool)
+    Hs_ag = np.where(has_ag, Hs, 0.0)
+    Hs_bg = np.where(has_occupied_bg, Hs, 0.0)
+    Ns_ag = np.where(has_ag, Ns, 0.0)
+    Ns_bg = np.where(has_occupied_bg, Ns, 0.0)
 
     return Hs_ag, Hs_bg, Ns_ag, Ns_bg
