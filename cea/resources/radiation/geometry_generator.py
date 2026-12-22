@@ -164,7 +164,7 @@ def _planar_quad_points(occface: TopoDS_Face) -> list[tuple[float, float, float]
 
 def create_hollowed_facade(surface_facade: TopoDS_Face,
                            window: TopoDS_Face,
-                           ) -> Tuple[List[TopoDS_Face], TopoDS_Face]:
+                           ) -> Tuple[List[TopoDS_Face], TopoDS_Face | None]:
     """
     Removes the window from the facade to create a hollowed facade, as a list of faces covering the remaining area.
 
@@ -182,8 +182,9 @@ def create_hollowed_facade(surface_facade: TopoDS_Face,
     :type window: OCCface
     :return: the hollowed facade as a mesh (list of `OCCface` triangles or trapezoids).
     :rtype: list[OCCface]
-    :return: the hollowed facade created by the window subtraction.
-    :rtype: OCCface
+    :return: the hollowed facade created by the window subtraction on the OCC fallback path,
+        or ``None`` on the analytic quad fast path.
+    :rtype: OCCface | None
     """
     outer_pts = _planar_quad_points(surface_facade)
     window_pts = _planar_quad_points(window) if outer_pts is not None else None
@@ -196,7 +197,7 @@ def create_hollowed_facade(surface_facade: TopoDS_Face,
         # if a real facade ever breaks an assumption above (e.g. a non-convex quad) instead of silently mis-areaing it.
         expected_area = calculate.face_area(surface_facade) - calculate.face_area(window)
         if abs(sum(calculate.face_area(f) for f in frame) - expected_area) < 1E-6 * max(expected_area, 1.0):
-            return frame, fetch.topo2topotype(construct.boolean_difference(surface_facade, window))
+            return frame, None
 
     b_facade_cmpd = fetch.topo2topotype(construct.boolean_difference(surface_facade, window))
     hole_facade = fetch.topo_explorer(b_facade_cmpd, "face")[0]
@@ -211,6 +212,7 @@ def calc_building_solids(buildings_df: gpd.GeoDataFrame,
                          geometry_simplification: float, 
                          elevation_map: ElevationMap, 
                          num_processes: int,
+                         subdivide_floors: bool = True,
                          ) -> Tuple[List[TopoDS_Solid], List[float]]:
     """create building solids respecting their elevation, from building GeoDataFrame and elevation map.
 
@@ -228,6 +230,10 @@ def calc_building_solids(buildings_df: gpd.GeoDataFrame,
     :type elevation_map: ElevationMap
     :param num_processes: number of processes to use for parallel computation.
     :type num_processes: int
+    :param subdivide_floors: if ``True`` (default), subdivide vertical facades along enclosed storey
+        lines for the radiation sensor mesh. Set ``False`` for shading-only context geometry
+        (surroundings) to extrude a single vertical face per footprint edge.
+    :type subdivide_floors: bool
     :return: a list of solids representing the building external shells, each made from footprint + vertical external walls + roof.
     :rtype: list[OCCsolid]
     :return: a list of elevations corresponding to each building solid, where each elevation is a float value.
@@ -239,7 +245,10 @@ def calc_building_solids(buildings_df: gpd.GeoDataFrame,
 
     height = buildings_df['height_ag'].astype(float)
     void_heights = resolve_void_height(buildings_df)
-    enclosed_floors = resolve_enclosed_floors_ag(buildings_df)
+    if subdivide_floors:
+        enclosed_floors = resolve_enclosed_floors_ag(buildings_df)
+    else:
+        enclosed_floors = np.ones(len(buildings_df), dtype=float)
 
     too_tall = void_heights >= height
     if too_tall.any():
@@ -412,7 +421,8 @@ def building_2d_to_3d(zone_df: gpd.GeoDataFrame,
         # them, which is the right assumption for context geometry.
         surroundings_building_names = surroundings_buildings_df.index.values
         surroundings_building_solid_list, _ = calc_building_solids(
-            surroundings_buildings_df, surroundings_simplification, elevation_map, num_processes)
+            surroundings_buildings_df, surroundings_simplification, elevation_map, num_processes,
+            subdivide_floors=False)
         # calculate geometry for the surroundings
         print('Generating geometry for surrounding buildings')
         geometry_3D_surroundings = [calc_building_geometry_surroundings(x, y, geometry_pickle_dir) for x, y in

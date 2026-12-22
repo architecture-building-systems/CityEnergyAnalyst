@@ -87,3 +87,19 @@ def test_analytic_frame_matches_regardless_of_facade_orientation_in_space():
     assert len(faces) == 4
     total_area = sum(calculate.face_area(f) for f in faces)
     assert total_area == pytest.approx(width * height * (1 - wwr), rel=1e-9)
+
+
+def test_analytic_frame_skips_occ_boolean_difference(monkeypatch):
+    def fail_boolean_difference(*args, **kwargs):
+        raise AssertionError("boolean_difference should not be called on the analytic planar quad fast path")
+
+    monkeypatch.setattr(construct, "boolean_difference", fail_boolean_difference)
+
+    wall, ref_pt = make_rectangle(5.0, 3.0)
+    window = create_windows(wall, 0.3, ref_pt)
+
+    faces, hole_facade = create_hollowed_facade(wall, window)
+
+    assert len(faces) == 4
+    assert hole_facade is None
+    assert sum(calculate.face_area(f) for f in faces) == pytest.approx(5.0 * 3.0 * 0.7, rel=1e-9)
