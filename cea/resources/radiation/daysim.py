@@ -139,6 +139,23 @@ def calc_sensors_building(building_geometry: BuildingGeometry, grid_size: GridSi
     return sensor_dir_list, sensor_cord_list, sensor_type_list, sensor_area_list, sensor_orientation_list, sensor_intersection_list
 
 
+def _is_active_sensor(srf_type: str,
+                      coord: tuple[float, float, float],
+                      intersection: int,
+                      terrain_elevation: float | None) -> bool:
+    """Return True if a sensor needs DAYSIM ray-tracing.
+
+    Intersecting/partition wall sensors are unconditionally zeroed after DAYSIM, and
+    ground-contact undersides (no void deck, offset below terrain elevation) are never
+    consumed downstream. Elevated void-deck undersides remain active.
+    """
+    if intersection == 1:
+        return False
+    if srf_type == "undersides" and terrain_elevation is not None and coord[2] <= terrain_elevation:
+        return False
+    return True
+
+
 def calc_sensors_zone(building_names, locator, grid_size: GridSize, geometry_pickle_dir):
     sensors_coords_zone = []
     sensors_dir_zone = []
@@ -146,6 +163,8 @@ def calc_sensors_zone(building_names, locator, grid_size: GridSize, geometry_pic
     names_zone = []
     sensors_code_zone = []
     sensor_intersection_zone = []
+    sensors_active_zone = []
+    metadata_zone = []
     for building_name in building_names:
         building_geometry = BuildingGeometry.load(os.path.join(geometry_pickle_dir, 'zone', building_name))
         # get sensors in the building
@@ -167,29 +186,36 @@ def calc_sensors_zone(building_names, locator, grid_size: GridSize, geometry_pic
         sensors_coords_zone.extend(sensors_coords_building)
         sensors_dir_zone.extend(sensors_dir_building)
 
-        # get total list of intersections
+        # get total list of intersections and active mask for DAYSIM ray-tracing
         sensor_intersection_zone.append(sensor_intersection_building)
+        sensors_active_zone.extend(
+            _is_active_sensor(t, c, inter, building_geometry.terrain_elevation)
+            for t, c, inter in zip(sensors_type_building, sensors_coords_building, sensor_intersection_building)
+        )
 
         # get the name of all buildings
         names_zone.append(building_name)
 
-        # save sensors geometry result to disk
+        # save sensors geometry result to disk (all sensors retained for downstream metadata/schemas)
+        metadata_df = pd.DataFrame({'BUILDING': building_name,
+                                    'SURFACE': sensors_code,
+                                    'orientation': sensor_orientation_building,
+                                    'intersection': sensor_intersection_building,
+                                    'terrain_elevation': building_geometry.terrain_elevation,
+                                    'Xcoor': [x[0] for x in sensors_coords_building],
+                                    'Ycoor': [x[1] for x in sensors_coords_building],
+                                    'Zcoor': [x[2] for x in sensors_coords_building],
+                                    'Xdir': [x[0] for x in sensors_dir_building],
+                                    'Ydir': [x[1] for x in sensors_dir_building],
+                                    'Zdir': [x[2] for x in sensors_dir_building],
+                                    'AREA_m2': sensors_area_building,
+                                    'TYPE': sensors_type_building})
+        metadata_zone.append(metadata_df)
         locator.ensure_parent_folder_exists(locator.get_radiation_metadata(building_name))
-        pd.DataFrame({'BUILDING': building_name,
-                      'SURFACE': sensors_code,
-                      'orientation': sensor_orientation_building,
-                      'intersection': sensor_intersection_building,
-                      'terrain_elevation': building_geometry.terrain_elevation,
-                      'Xcoor': [x[0] for x in sensors_coords_building],
-                      'Ycoor': [x[1] for x in sensors_coords_building],
-                      'Zcoor': [x[2] for x in sensors_coords_building],
-                      'Xdir': [x[0] for x in sensors_dir_building],
-                      'Ydir': [x[1] for x in sensors_dir_building],
-                      'Zdir': [x[2] for x in sensors_dir_building],
-                      'AREA_m2': sensors_area_building,
-                      'TYPE': sensors_type_building}).to_csv(locator.get_radiation_metadata(building_name), index=False)
+        metadata_df.to_csv(locator.get_radiation_metadata(building_name), index=False)
 
-    return sensors_coords_zone, sensors_dir_zone, sensors_total_number_list, names_zone, sensors_code_zone, sensor_intersection_zone
+    return (sensors_coords_zone, sensors_dir_zone, sensors_total_number_list, names_zone,
+            sensors_code_zone, sensor_intersection_zone, sensors_active_zone, metadata_zone)
 
 
 def isolation_daysim(chunk_n, cea_daysim: CEADaySim, building_names, locator, radiance_parameters, write_sensor_data,
@@ -206,40 +232,54 @@ def isolation_daysim(chunk_n, cea_daysim: CEADaySim, building_names, locator, ra
         sensors_number_zone, \
         names_zone, \
         sensors_code_zone, \
-        sensor_intersection_zone = calc_sensors_zone(building_names, locator, grid_size, geometry_pickle_dir)
+        sensor_intersection_zone, \
+        sensors_active_zone, \
+        metadata_zone = calc_sensors_zone(building_names, locator, grid_size, geometry_pickle_dir)
 
-    daysim_project.create_sensor_input_file(sensors_coords_zone, sensors_dir_zone)
+    active_mask = np.asarray(sensors_active_zone, dtype=bool)
+    active_coords = [c for c, active in zip(sensors_coords_zone, active_mask) if active]
+    active_dirs = [d for d, active in zip(sensors_dir_zone, active_mask) if active]
+    total_sensors = len(sensors_coords_zone)
 
     print(f"Starting Daysim simulation for buildings: {names_zone}")
-    print(f"Total number of sensors: {len(sensors_coords_zone)}")
+    print(f"Total number of sensors: {total_sensors} (active: {len(active_coords)}, skipped: {total_sensors - len(active_coords)})")
 
-    print('Writing radiance parameters')
-    daysim_project.write_radiance_parameters(**radiance_parameters)
+    if len(active_coords) > 0:
+        daysim_project.create_sensor_input_file(active_coords, active_dirs)
 
-    print('Executing hourly solar isolation calculation')
-    import time
-    start = time.time()
-    daysim_project.execute_gen_dc()
-    daysim_project.execute_ds_illum()
-    print(f"Daysim calculation took {time.time() - start} seconds")
+        print('Writing radiance parameters')
+        daysim_project.write_radiance_parameters(**radiance_parameters)
 
-    print('Reading results...')
-    solar_res = daysim_project.eval_ill()
+        print('Executing hourly solar isolation calculation')
+        import time
+        start = time.time()
+        daysim_project.execute_gen_dc()
+        daysim_project.execute_ds_illum()
+        print(f"Daysim calculation took {time.time() - start} seconds")
 
-    # check inconsistencies and replace by max value of weather file
-    print('Fixing inconsistencies, if any')
-    solar_res = np.clip(solar_res, a_min=0.0, a_max=max_global)
+        print('Reading results...')
+        active_res = daysim_project.eval_ill()
 
-    # Check if leap year and remove extra day
-    if solar_res.shape[1] == HOURS_IN_YEAR + 24:
-        print('Removing leap day')
-        leap_day_hours = range(1416, 1440)
-        solar_res = np.delete(solar_res, leap_day_hours, axis=1)
+        # check inconsistencies and replace by max value of weather file
+        print('Fixing inconsistencies, if any')
+        active_res = np.clip(active_res, a_min=0.0, a_max=max_global)
+
+        # Check if leap year and remove extra day
+        if active_res.shape[1] == HOURS_IN_YEAR + 24:
+            print('Removing leap day')
+            leap_day_hours = range(1416, 1440)
+            active_res = np.delete(active_res, leap_day_hours, axis=1)
+
+        solar_res = np.zeros((total_sensors, active_res.shape[1]), dtype=np.float32)
+        solar_res[active_mask] = active_res
+    else:
+        print('No active sensors to simulate; skipping Daysim execution')
+        solar_res = np.zeros((total_sensors, len(weatherfile["date"])), dtype=np.float32)
 
     print("Writing results to disk")
     index = 0
-    for building_name, sensors_number, sensor_code, sensor_intersection \
-            in zip(names_zone, sensors_number_zone, sensors_code_zone, sensor_intersection_zone):
+    for building_name, sensors_number, sensor_code, sensor_intersection, metadata_df \
+            in zip(names_zone, sensors_number_zone, sensors_code_zone, sensor_intersection_zone, metadata_zone):
 
         # select sensors data
         sensor_data = solar_res[index:index + sensors_number]
@@ -249,7 +289,7 @@ def isolation_daysim(chunk_n, cea_daysim: CEADaySim, building_names, locator, ra
 
         # create summary and save to disk
         date = weatherfile["date"]
-        write_aggregated_results(building_name, items_sensor_name_and_result, locator, date)
+        write_aggregated_results(building_name, items_sensor_name_and_result, locator, date, geometry=metadata_df)
 
         if write_sensor_data:
             sensor_data_path = locator.get_radiation_building_sensors(building_name)
@@ -267,9 +307,13 @@ def write_sensor_results(sensor_data_path, sensor_values):
     feather.write_feather(sensor_values.T, sensor_data_path, compression="zstd")
 
 
-def write_aggregated_results(building_name, sensor_values: pd.DataFrame, locator: InputLocator, date):
+def write_aggregated_results(building_name, sensor_values: pd.DataFrame, locator: InputLocator, date,
+                             geometry: pd.DataFrame | None = None):
     # Get sensor properties
-    geometry = pd.read_csv(locator.get_radiation_metadata(building_name)).set_index('SURFACE')
+    if geometry is None:
+        geometry = pd.read_csv(locator.get_radiation_metadata(building_name)).set_index('SURFACE')
+    elif geometry.index.name != 'SURFACE':
+        geometry = geometry.set_index('SURFACE')
 
     # Create map between sensors and building surfaces
     labels = geometry['TYPE'] + '_' + geometry['orientation']
@@ -290,8 +334,8 @@ def write_aggregated_results(building_name, sensor_values: pd.DataFrame, locator
     # TODO: Remove total sensor area information from output. Area information is repeated over rows.
     # Add area to data
     area = geometry['AREA_m2'].groupby(group_dict).sum().add_suffix('_m2')
-    area_cols = pd.concat([area] * len(data), axis=1).T.set_index(data.index)
-    data = pd.concat([data, area_cols], axis=1)
+    for col, val in area.items():
+        data[col] = val
 
     # Add missing surfaces to output
     for surface in sorted(missing_labels):
