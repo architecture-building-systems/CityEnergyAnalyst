@@ -16,7 +16,7 @@ import shapely
 from py4design.py3dmodel import construct
 
 from cea.resources.radiation.geometry_generator import ElevationMap, burn_buildings, calc_intersection
-from cea.resources.radiation.radiance import RadSurface, create_rad_geometry
+from cea.resources.radiation.radiance import RadSurface, assemble_rad_geometry
 
 
 def grid(values, x_size=2.0, y_size=2.0, nodata=-9999.0):
@@ -203,7 +203,7 @@ def test_burn_buildings_reports_missing_terrain(missing):
 def test_terrain_is_written_to_radiance_like_occ_faces(tmp_path):
     tin = grid([[0.0, 4.0, 1.5], [2.0, 10.0, 3.1]]).generate_tin()
     path = tmp_path / "geometry.rad"
-    create_rad_geometry(path, tin, None, [], [], None)
+    assemble_rad_geometry(path, tin, ())
 
     expected = "".join(RadSurface(f"terrain_srf{i}", construct.make_polygon(points), "reflectance0.2").rad()
                        for i, points in enumerate(tin.tolist()))

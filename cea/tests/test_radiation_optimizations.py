@@ -1,20 +1,24 @@
 """Tests for low-risk DAYSIM radiation optimizations (single-mass surroundings,
 inactive-sensor skipping, and in-memory metadata aggregation)."""
 
+import io
 import os
+from types import SimpleNamespace
 
 import geopandas as gpd
 import numpy as np
 import pandas as pd
 import pytest
 import shapely
+from osgeo import gdal, osr
 from py4design import urbangeom
 from py4design.py3dmodel import calculate, construct
 from pyarrow import feather
 
 from cea.resources.radiation import daysim
 from cea.resources.radiation.daysim import GridSize
-from cea.resources.radiation.geometry_generator import BuildingGeometry, ElevationMap, calc_building_solids
+from cea.resources.radiation.geometry_generator import BuildingGeometry, ElevationMap, calc_building_solids, geometry_main
+from cea.resources.radiation.radiance import DaySimProject, write_surface_polygons
 
 
 class _FakeInputLocator:
@@ -80,8 +84,8 @@ def _make_wall_face(x0, x1, y, z0, z1):
     return construct.make_polygon([(x0, y, z0), (x1, y, z0), (x1, y, z1), (x0, y, z1)])
 
 
-def _save_building_pickle(pickle_dir, name, *, terrain_elevation, walls, orientations, normals, intersects,
-                          roofs=None, undersides=None):
+def _write_building_sensors(locator, name, grid_size, *, terrain_elevation, walls, orientations, normals, intersects,
+                            roofs=None, undersides=None):
     roofs = roofs or []
     undersides = undersides or []
     bg = BuildingGeometry(
@@ -102,7 +106,7 @@ def _save_building_pickle(pickle_dir, name, *, terrain_elevation, walls, orienta
         normals_undersides=[(0.0, 0.0, -1.0)] * len(undersides),
         intersect_undersides=[0] * len(undersides),
     )
-    bg.save(os.path.join(pickle_dir, "zone", name))
+    daysim.write_building_sensors(name, bg, locator, grid_size)
 
 
 def test_calc_building_solids_single_mass_surroundings():
@@ -131,10 +135,11 @@ def test_calc_building_solids_single_mass_surroundings():
 
 
 def test_isolation_daysim_skips_partition_and_ground_underside_sensors(tmp_path):
-    pickle_dir = str(tmp_path / "pickles")
+    locator = _FakeInputLocator(tmp_path / "out")
+    grid_size = GridSize(roof=200, walls=200)
     # B1: exposed wall (active), partition wall (skipped), roof (active), ground-contact underside (skipped)
-    _save_building_pickle(
-        pickle_dir, "B1",
+    _write_building_sensors(
+        locator, "B1", grid_size,
         terrain_elevation=10.0,
         walls=[_make_wall_face(0, 4, 0, 10, 13), _make_wall_face(0, 4, 4, 10, 13)],
         orientations=["south", "north"],
@@ -144,8 +149,8 @@ def test_isolation_daysim_skips_partition_and_ground_underside_sensors(tmp_path)
         undersides=[_make_rect_face(0, 4, 0, 4, 10.0)],
     )
     # B2: void-deck underside elevated 3m above terrain (active)
-    _save_building_pickle(
-        pickle_dir, "B2",
+    _write_building_sensors(
+        locator, "B2", grid_size,
         terrain_elevation=10.0,
         walls=[], orientations=[], normals=[], intersects=[],
         roofs=[],
@@ -159,13 +164,11 @@ def test_isolation_daysim_skips_partition_and_ground_underside_sensors(tmp_path)
         [50.0, 60.0],
     ], dtype=np.float32)
     project = _FakeDaysimProject(str(tmp_path / "daysim"), eval_matrix)
-    locator = _FakeInputLocator(tmp_path / "out")
     weatherfile = {"date": pd.date_range("2020-01-01", periods=2, freq="h")}
 
     daysim.isolation_daysim(
         0, _FakeCEADaySim(project), ["B1", "B2"], locator, {}, write_sensor_data=True,
-        grid_size=GridSize(roof=200, walls=200), max_global=1000.0, weatherfile=weatherfile,
-        geometry_pickle_dir=pickle_dir,
+        max_global=1000.0, weatherfile=weatherfile,
     )
 
     assert project.gen_dc_called is True
@@ -202,9 +205,10 @@ def test_isolation_daysim_skips_partition_and_ground_underside_sensors(tmp_path)
 
 
 def test_isolation_daysim_skips_binaries_when_all_sensors_inactive(tmp_path):
-    pickle_dir = str(tmp_path / "pickles")
-    _save_building_pickle(
-        pickle_dir, "B_INACTIVE",
+    locator = _FakeInputLocator(tmp_path / "out")
+    grid_size = GridSize(roof=200, walls=200)
+    _write_building_sensors(
+        locator, "B_INACTIVE", grid_size,
         terrain_elevation=5.0,
         walls=[_make_wall_face(0, 4, 0, 5, 8)],
         orientations=["south"],
@@ -215,13 +219,11 @@ def test_isolation_daysim_skips_binaries_when_all_sensors_inactive(tmp_path):
     )
 
     project = _FakeDaysimProject(str(tmp_path / "daysim"), np.empty((0, 3), dtype=np.float32))
-    locator = _FakeInputLocator(tmp_path / "out")
     weatherfile = {"date": pd.date_range("2020-01-01", periods=3, freq="h")}
 
     daysim.isolation_daysim(
         0, _FakeCEADaySim(project), ["B_INACTIVE"], locator, {}, write_sensor_data=True,
-        grid_size=GridSize(roof=200, walls=200), max_global=1000.0, weatherfile=weatherfile,
-        geometry_pickle_dir=pickle_dir,
+        max_global=1000.0, weatherfile=weatherfile,
     )
 
     assert project.recorded_coords is None
@@ -268,3 +270,160 @@ def test_write_aggregated_results_in_memory_matches_disk(tmp_path):
     mem_text = open(loc_mem.get_radiation_building("B1"), encoding="utf-8").read()
     assert mem_text == disk_text
     assert not os.path.exists(loc_mem.get_radiation_metadata("B1"))
+
+
+def _make_mem_terrain(origin_x, origin_y, cell_size=10.0, nx=10, ny=10, elev=10.0):
+    srs = osr.SpatialReference()
+    srs.ImportFromEPSG(32632)
+    ds = gdal.GetDriverByName("MEM").Create("", nx, ny, 1, gdal.GDT_Float32)
+    ds.SetGeoTransform((origin_x, cell_size, 0.0, origin_y, 0.0, -cell_size))
+    ds.SetProjection(srs.ExportToWkt())
+    ds.GetRasterBand(1).WriteArray(np.full((ny, nx), elev, dtype=np.float32))
+    return ds
+
+
+def _make_streaming_config():
+    return SimpleNamespace(
+        get_number_of_processes=lambda: 1,
+        radiation=SimpleNamespace(
+            zone_geometry=0.0,
+            surrounding_geometry=0.0,
+            neglect_adjacent_buildings=False,
+        ),
+    )
+
+
+def test_geometry_main_streams_rad_and_sensors_without_pickles(tmp_path):
+    # UTM zone 32N (Zurich-ish coordinates in metres)
+    x0, y0 = 460000.0, 5240000.0
+    crs = "EPSG:32632"
+    zone_df = gpd.GeoDataFrame(
+        {"name": ["B1", "B2"], "height_ag": [9.0, 6.0], "floors_ag": [3, 2]},
+        geometry=[
+            shapely.box(x0 + 20, y0 - 40, x0 + 30, y0 - 30),
+            shapely.box(x0 + 50, y0 - 40, x0 + 60, y0 - 30),
+        ],
+        crs=crs,
+    )
+    surroundings_df = gpd.GeoDataFrame(
+        {"name": ["S1"], "height_ag": [12.0], "floors_ag": [4]},
+        geometry=[shapely.box(x0 + 20, y0 - 70, x0 + 30, y0 - 60)],
+        crs=crs,
+    )
+    trees_df = gpd.GeoDataFrame(geometry=[], crs=crs)
+    arch_df = pd.DataFrame({
+        "name": ["B1", "B2"],
+        "wwr_west": [0.3, 0.0],
+        "wwr_east": [0.3, 0.0],
+        "wwr_north": [0.3, 0.0],
+        "wwr_south": [0.3, 0.0],
+    }).set_index("name")
+    materials_df = pd.DataFrame({
+        "name": ["B1", "B2"],
+        "type_win": ["WIN1", "WIN1"],
+        "type_wall": ["WALL1", "WALL1"],
+        "type_roof": ["ROOF1", "ROOF1"],
+    }).set_index("name")
+    config = _make_streaming_config()
+    grid_size = GridSize(roof=200, walls=200)
+
+    # Streaming mode: no pickles, sensors written only for selected building B1
+    stream_rad = str(tmp_path / "stream.rad")
+    fragments_dir = str(tmp_path / "rad_fragments")
+    locator = _FakeInputLocator(tmp_path / "stream_out")
+    stream_tin, stream_zone, stream_surr, _ = geometry_main(
+        config, zone_df, surroundings_df, trees_df,
+        _make_mem_terrain(x0, y0), arch_df,
+        rad_geometry_path=stream_rad,
+        rad_fragments_dir=fragments_dir,
+        building_surface_properties=materials_df,
+        locator=locator,
+        grid_size=grid_size,
+        selected_buildings={"B1"},
+    )
+
+    assert stream_tin is None
+    assert stream_zone == ["B1", "B2"]
+    assert stream_surr == ["S1"]
+    assert not os.path.exists(fragments_dir)
+    assert not os.path.exists(tmp_path / "stream_out" / "radiance_geometry_pickle")
+
+    # Verify terrain -> zone B1 -> zone B2 -> surrounding S1 order, materials, and single-mass S1 walls
+    rad_headers = [line for line in open(stream_rad, encoding="utf-8").read().splitlines() if " polygon " in line]
+    terrain_idx = [i for i, h in enumerate(rad_headers) if h.startswith("reflectance0.2 polygon terrain_srf")]
+    b1_idx = [i for i, h in enumerate(rad_headers) if "_B1_" in h]
+    b2_idx = [i for i, h in enumerate(rad_headers) if "_B2_" in h]
+    s1_walls = [i for i, h in enumerate(rad_headers) if h.startswith("reflectance0.2 polygon surrounding_buildings_wall_S1_")]
+    s1_roofs = [i for i, h in enumerate(rad_headers) if h.startswith("reflectance0.2 polygon surrounding_buildings_roof_S1_")]
+    assert len(terrain_idx) == 2 * 9 * 9
+    assert any(h.startswith("win_WIN1 polygon win_B1_") for h in rad_headers)
+    assert any(h.startswith("wall_WALL1 polygon wall_B1_") for h in rad_headers)
+    assert any(h.startswith("roof_ROOF1 polygon roof_B1_") for h in rad_headers)
+    assert any(h.startswith("wall_WALL1 polygon wall_B2_") for h in rad_headers)
+    assert len(s1_walls) == 4  # single-mass surrounding building despite floors_ag=4
+    assert len(s1_roofs) == 1
+    assert max(terrain_idx) < min(b1_idx)
+    assert max(b1_idx) < min(b2_idx)
+    assert max(b2_idx) < min(s1_walls) < min(s1_roofs)
+
+    assert os.path.exists(locator.get_radiation_metadata("B1"))
+    assert not os.path.exists(locator.get_radiation_metadata("B2"))
+
+    # Feed streamed B1_geometry.csv directly into isolation_daysim without pickles
+    meta_b1 = pd.read_csv(locator.get_radiation_metadata("B1"))
+    n_active = int(((meta_b1["intersection"] == 0) & ~(
+        (meta_b1["TYPE"] == "undersides") & (meta_b1["Zcoor"] <= meta_b1["terrain_elevation"])
+    )).sum())
+    assert n_active > 0
+    eval_matrix = np.full((n_active, 2), 250.0, dtype=np.float32)
+    project = _FakeDaysimProject(str(tmp_path / "daysim_stream"), eval_matrix)
+    weatherfile = {"date": pd.date_range("2020-01-01", periods=2, freq="h")}
+
+    daysim.isolation_daysim(
+        0, _FakeCEADaySim(project), ["B1"], locator, {}, write_sensor_data=True,
+        max_global=1000.0, weatherfile=weatherfile,
+    )
+
+    assert project.gen_dc_called is True
+    assert len(project.recorded_coords) == n_active
+    sensors_b1 = feather.read_feather(locator.get_radiation_building_sensors("B1"))
+    assert sensors_b1.shape == (2, len(meta_b1))
+    ground_undersides = meta_b1[(meta_b1["TYPE"] == "undersides") & (meta_b1["Zcoor"] <= meta_b1["terrain_elevation"])]
+    assert len(ground_undersides) > 0
+    for srf in ground_undersides["SURFACE"]:
+        assert (sensors_b1[srf] == 0.0).all()
+
+
+def test_write_surface_polygons_accepts_arbitrary_mesh_tuples():
+    buf = io.StringIO()
+    write_surface_polygons(buf, [
+        ("obj wall 1", [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (1.0, 0.0, 2.0)], "wall_default"),
+    ])
+    text = buf.getvalue()
+    assert text.startswith("wall_default polygon obj_wall_1\n0\n0\n9\n")
+    assert "1.0  0.0  2.0\n" in text
+
+
+def test_eval_ill_fast_parser_matches_daysim_format(tmp_path):
+    proj = object.__new__(DaySimProject)
+    proj.project_path = str(tmp_path)
+    proj.project_name = "chunk_0"
+
+    # Multi-sensor with double-space after timestamp (real ds_illum format)
+    ill_file = tmp_path / "chunk_0.ill"
+    ill_file.write_text("1 1 0.500  0.00 12.34 56.78\n1 1 1.500  1.25 34.56 78.90\n", encoding="utf-8")
+    arr = proj.eval_ill()
+    assert arr.dtype == np.float32
+    assert arr.shape == (3, 2)
+    np.testing.assert_allclose(arr, [[0.0, 1.25], [12.34, 34.56], [56.78, 78.90]])
+
+    # Single-sensor
+    ill_file.write_text("1 1 0.500  42.50\n1 1 1.500  0.00\n", encoding="utf-8")
+    single = proj.eval_ill()
+    assert single.dtype == np.float32
+    assert single.shape == (1, 2)
+    np.testing.assert_allclose(single, [[42.5, 0.0]])
+
+    # Empty file
+    ill_file.write_text("", encoding="utf-8")
+    assert proj.eval_ill().shape == (0, 0)

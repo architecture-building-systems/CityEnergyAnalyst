@@ -156,7 +156,39 @@ def _is_active_sensor(srf_type: str,
     return True
 
 
-def calc_sensors_zone(building_names, locator, grid_size: GridSize, geometry_pickle_dir):
+def write_building_sensors(building_name: str,
+                           building_geometry: BuildingGeometry,
+                           locator: InputLocator,
+                           grid_size: GridSize) -> pd.DataFrame:
+    """Generate sensor points for one building and write its ``_geometry.csv`` metadata file."""
+    (sensors_dir_building,
+     sensors_coords_building,
+     sensors_type_building,
+     sensors_area_building,
+     sensor_orientation_building,
+     sensor_intersection_building) = calc_sensors_building(building_geometry, grid_size)
+
+    sensors_code = ['srf' + str(x) for x in range(len(sensors_coords_building))]
+    metadata_df = pd.DataFrame({'BUILDING': building_name,
+                                'SURFACE': sensors_code,
+                                'orientation': sensor_orientation_building,
+                                'intersection': sensor_intersection_building,
+                                'terrain_elevation': building_geometry.terrain_elevation,
+                                'Xcoor': [x[0] for x in sensors_coords_building],
+                                'Ycoor': [x[1] for x in sensors_coords_building],
+                                'Zcoor': [x[2] for x in sensors_coords_building],
+                                'Xdir': [x[0] for x in sensors_dir_building],
+                                'Ydir': [x[1] for x in sensors_dir_building],
+                                'Zdir': [x[2] for x in sensors_dir_building],
+                                'AREA_m2': sensors_area_building,
+                                'TYPE': sensors_type_building})
+    locator.ensure_parent_folder_exists(locator.get_radiation_metadata(building_name))
+    metadata_df.to_csv(locator.get_radiation_metadata(building_name), index=False)
+    return metadata_df
+
+
+def read_sensors_zone(building_names, locator: InputLocator):
+    """Read pre-generated ``_geometry.csv`` sensor metadata files for a DAYSIM chunk."""
     sensors_coords_zone = []
     sensors_dir_zone = []
     sensors_total_number_list = []
@@ -165,76 +197,47 @@ def calc_sensors_zone(building_names, locator, grid_size: GridSize, geometry_pic
     sensor_intersection_zone = []
     sensors_active_zone = []
     metadata_zone = []
+
     for building_name in building_names:
-        building_geometry = BuildingGeometry.load(os.path.join(geometry_pickle_dir, 'zone', building_name))
-        # get sensors in the building
-        sensors_dir_building, \
-            sensors_coords_building, \
-            sensors_type_building, \
-            sensors_area_building, \
-            sensor_orientation_building, \
-            sensor_intersection_building = calc_sensors_building(building_geometry, grid_size)
+        metadata_df = pd.read_csv(locator.get_radiation_metadata(building_name), float_precision="round_trip")
+        coords = list(zip(metadata_df['Xcoor'].tolist(), metadata_df['Ycoor'].tolist(), metadata_df['Zcoor'].tolist()))
+        dirs = list(zip(metadata_df['Xdir'].tolist(), metadata_df['Ydir'].tolist(), metadata_df['Zdir'].tolist()))
+        sensors_code = metadata_df['SURFACE'].tolist()
+        intersections = metadata_df['intersection'].astype(int).tolist()
+        types = metadata_df['TYPE'].tolist()
+        terrain_elevs = metadata_df['terrain_elevation'].tolist()
 
-        # get the total number of sensors and store in lst
-        sensors_number = len(sensors_coords_building)
-        sensors_total_number_list.append(sensors_number)
-
-        sensors_code = ['srf' + str(x) for x in range(sensors_number)]
+        sensors_total_number_list.append(len(coords))
         sensors_code_zone.append(sensors_code)
-
-        # get the total list of coordinates and directions to send to daysim
-        sensors_coords_zone.extend(sensors_coords_building)
-        sensors_dir_zone.extend(sensors_dir_building)
-
-        # get total list of intersections and active mask for DAYSIM ray-tracing
-        sensor_intersection_zone.append(sensor_intersection_building)
+        sensors_coords_zone.extend(coords)
+        sensors_dir_zone.extend(dirs)
+        sensor_intersection_zone.append(intersections)
         sensors_active_zone.extend(
-            _is_active_sensor(t, c, inter, building_geometry.terrain_elevation)
-            for t, c, inter in zip(sensors_type_building, sensors_coords_building, sensor_intersection_building)
+            _is_active_sensor(t, c, inter, None if pd.isna(elev) else float(elev))
+            for t, c, inter, elev in zip(types, coords, intersections, terrain_elevs)
         )
-
-        # get the name of all buildings
         names_zone.append(building_name)
-
-        # save sensors geometry result to disk (all sensors retained for downstream metadata/schemas)
-        metadata_df = pd.DataFrame({'BUILDING': building_name,
-                                    'SURFACE': sensors_code,
-                                    'orientation': sensor_orientation_building,
-                                    'intersection': sensor_intersection_building,
-                                    'terrain_elevation': building_geometry.terrain_elevation,
-                                    'Xcoor': [x[0] for x in sensors_coords_building],
-                                    'Ycoor': [x[1] for x in sensors_coords_building],
-                                    'Zcoor': [x[2] for x in sensors_coords_building],
-                                    'Xdir': [x[0] for x in sensors_dir_building],
-                                    'Ydir': [x[1] for x in sensors_dir_building],
-                                    'Zdir': [x[2] for x in sensors_dir_building],
-                                    'AREA_m2': sensors_area_building,
-                                    'TYPE': sensors_type_building})
         metadata_zone.append(metadata_df)
-        locator.ensure_parent_folder_exists(locator.get_radiation_metadata(building_name))
-        metadata_df.to_csv(locator.get_radiation_metadata(building_name), index=False)
 
     return (sensors_coords_zone, sensors_dir_zone, sensors_total_number_list, names_zone,
             sensors_code_zone, sensor_intersection_zone, sensors_active_zone, metadata_zone)
 
 
 def isolation_daysim(chunk_n, cea_daysim: CEADaySim, building_names, locator, radiance_parameters, write_sensor_data,
-                     grid_size: GridSize,
-                     max_global, weatherfile, geometry_pickle_dir):
+                     max_global, weatherfile):
     # initialize daysim project
     daysim_project = cea_daysim.initialize_daysim_project('chunk_{n}'.format(n=chunk_n))
     print('Creating daysim project in: {daysim_dir}'.format(daysim_dir=daysim_project.project_path))
 
-    # calculate sensors
-    print("Calculating and sending sensor points")
-    sensors_coords_zone, \
-        sensors_dir_zone, \
-        sensors_number_zone, \
-        names_zone, \
-        sensors_code_zone, \
-        sensor_intersection_zone, \
-        sensors_active_zone, \
-        metadata_zone = calc_sensors_zone(building_names, locator, grid_size, geometry_pickle_dir)
+    print("Loading and sending sensor points")
+    (sensors_coords_zone,
+     sensors_dir_zone,
+     sensors_number_zone,
+     names_zone,
+     sensors_code_zone,
+     sensor_intersection_zone,
+     sensors_active_zone,
+     metadata_zone) = read_sensors_zone(building_names, locator)
 
     active_mask = np.asarray(sensors_active_zone, dtype=bool)
     active_coords = [c for c, active in zip(sensors_coords_zone, active_mask) if active]

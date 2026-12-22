@@ -8,9 +8,9 @@ import sys
 from enum import Enum
 
 import numpy as np
+import pandas as pd
 
 from cea.resources.radiation.epw_to_wea import epw_to_wea
-from cea.resources.radiation.geometry_generator import BuildingGeometry
 from py4design.py3dmodel.fetch import points_frm_occface
 
 
@@ -72,11 +72,6 @@ class CEADaySim:
 
     def create_radiance_material(self, building_surface_properties):
         add_rad_mat(self.rad_material_path, building_surface_properties)
-
-    def create_radiance_geometry(self, geometry_terrain, building_surface_properties, zone_building_names,
-                                 surroundings_building_names, geometry_pickle_dir):
-        create_rad_geometry(self.rad_geometry_path, geometry_terrain, building_surface_properties, zone_building_names,
-                            surroundings_building_names, geometry_pickle_dir)
 
     def create_radiance_shading(self, tree_surfaces, leaf_area_densities):
         def tree_to_radiance(tree_id, tree_surface_list):
@@ -443,9 +438,25 @@ class DaySimProject(object):
         ill_path = os.path.join(self.project_path, f"{self.project_name}.ill")
         # if self.shading_exists:
         #     ill_path = os.path.join(self.project_path, f"shading_{self.project_name}.ill")
+        first_line = ""
         with open(ill_path) as f:
-            reader = csv.reader(f, delimiter=' ')
-            data = np.array([np.array(row[4:], dtype=np.float32) for row in reader]).T
+            for line in f:
+                if line.strip():
+                    first_line = line
+                    break
+        n_cols = len(first_line.split())
+        if n_cols <= 3:
+            return np.empty((0, 0), dtype=np.float32)
+
+        # ds_illum writes "month day hour  v0 v1 ...": 3 timestamp columns followed by sensor irradiance values
+        data = pd.read_csv(
+            ill_path,
+            sep=r"\s+",
+            header=None,
+            usecols=range(3, n_cols),
+            dtype=np.float32,
+            engine="c",
+        ).to_numpy().T
 
         return data
 
@@ -573,58 +584,72 @@ def add_rad_mat(daysim_mat_file, ageometry_table):
                 written_mat_name_list.add(mat_name)
 
 
-def create_rad_geometry(file_path, geometry_terrain, building_surface_properties, zone_building_names,
-                        surroundings_building_names, geometry_pickle_dir):
-    def zone_building_to_radiance(building_properties, surface_properties):
-        name = building_properties.name
+def write_surface_polygons(rad_file, surfaces):
+    """Stream ``(name, points, material)`` polygon tuples directly into an open ``.rad`` file.
 
-        # windows
-        for num, occ_face in enumerate(building_properties.windows):
-            material = surface_properties['type_win'][name]
-            surface_name = f"win_{name}_{num}"
-            material_name = f"win_{material}"
-            yield RadSurface(surface_name, occ_face, material_name)
+    This is the geometry-engine-agnostic Radiance export interface: both the OpenCASCADE
+    building generator and future 3D mesh importers (e.g. OBJ) can feed polygon vertices
+    here without holding B-Rep objects in memory.
+    """
+    for name, points, material in surfaces:
+        rad_file.write(polygon_to_rad(name.replace(" ", "_"), points, material))
 
-        # walls
-        for num, occ_face in enumerate(building_properties.walls):
-            material = surface_properties['type_wall'][name]
-            surface_name = f"wall_{name}_{num}"
-            material_name = f"wall_{material}"
-            yield RadSurface(surface_name, occ_face, material_name)
 
-        # roofs
-        for num, occ_face in enumerate(building_properties.roofs):
-            material = surface_properties['type_roof'][name]
-            surface_name = f"roof_{name}_{num}"
-            material_name = f"roof_{material}"
-            yield RadSurface(surface_name, occ_face, material_name)
+def write_terrain_rad(rad_file, geometry_terrain):
+    # vertices reversed to match the clockwise order in which `points_frm_occface` returns those of the buildings
+    # `tolist` per triangle, since converting the whole mesh at once takes several times its memory
+    write_surface_polygons(
+        rad_file,
+        ((f"terrain_srf{num}", points.tolist(), "reflectance0.2")
+         for num, points in enumerate(geometry_terrain[:, ::-1])),
+    )
 
-    def surrounding_building_to_radiance(building_properties):
-        name = building_properties.name
 
-        # walls
-        for num, occ_face in enumerate(building_properties.walls):
-            surface_name = f"surrounding_buildings_wall_{name}_{num}"
-            yield RadSurface(surface_name, occ_face, "reflectance0.2")
+def write_zone_building_rad(rad_file, building_geometry, building_materials):
+    """Stream one zone building's window, wall, and roof OCC faces to an open ``.rad`` file."""
+    name = building_geometry.name
+    win_mat = f"win_{building_materials['type_win']}"
+    wall_mat = f"wall_{building_materials['type_wall']}"
+    roof_mat = f"roof_{building_materials['type_roof']}"
 
-        # roofs
-        for num, occ_face in enumerate(building_properties.roofs):
-            surface_name = f"surrounding_buildings_roof_{name}_{num}"
-            yield RadSurface(surface_name, occ_face, "reflectance0.2")
+    write_surface_polygons(
+        rad_file,
+        ((f"win_{name}_{num}", points_frm_occface(occ_face), win_mat)
+         for num, occ_face in enumerate(building_geometry.windows)),
+    )
+    write_surface_polygons(
+        rad_file,
+        ((f"wall_{name}_{num}", points_frm_occface(occ_face), wall_mat)
+         for num, occ_face in enumerate(building_geometry.walls)),
+    )
+    write_surface_polygons(
+        rad_file,
+        ((f"roof_{name}_{num}", points_frm_occface(occ_face), roof_mat)
+         for num, occ_face in enumerate(building_geometry.roofs)),
+    )
 
+
+def write_surrounding_building_rad(rad_file, name, walls, roofs):
+    """Stream one surrounding building's wall and roof OCC faces to an open ``.rad`` file."""
+    write_surface_polygons(
+        rad_file,
+        ((f"surrounding_buildings_wall_{name}_{num}", points_frm_occface(occ_face), "reflectance0.2")
+         for num, occ_face in enumerate(walls)),
+    )
+    write_surface_polygons(
+        rad_file,
+        ((f"surrounding_buildings_roof_{name}_{num}", points_frm_occface(occ_face), "reflectance0.2")
+         for num, occ_face in enumerate(roofs)),
+    )
+
+
+def assemble_rad_geometry(file_path, geometry_terrain, rad_fragment_paths):
+    """Write terrain polygons (if provided) and append streamed ``.rad`` fragment files."""
     with open(file_path, "w", newline="\n") as rad_file:
-        # vertices reversed to match the clockwise order in which `points_frm_occface` returns those of the buildings
-        # `tolist` per triangle, since converting the whole mesh at once takes several times its memory
-        for num, points in enumerate(geometry_terrain[:, ::-1]):
-            rad_file.write(polygon_to_rad(f"terrain_srf{num}", points.tolist(), "reflectance0.2"))
+        if geometry_terrain is not None:
+            write_terrain_rad(rad_file, geometry_terrain)
 
-        for building_name in zone_building_names:
-            building_geometry = BuildingGeometry.load(os.path.join(geometry_pickle_dir, 'zone', building_name))
-            for building_surface in zone_building_to_radiance(building_geometry, building_surface_properties):
-                rad_file.write(building_surface.rad())
-
-        for building_name in surroundings_building_names:
-            building_geometry = BuildingGeometry.load(
-                os.path.join(geometry_pickle_dir, 'surroundings', building_name))
-            for building_surface in surrounding_building_to_radiance(building_geometry):
-                rad_file.write(building_surface.rad())
+    with open(file_path, "ab") as rad_file:
+        for frag_path in rad_fragment_paths:
+            with open(frag_path, "rb") as frag_file:
+                shutil.copyfileobj(frag_file, rad_file, length=1024 * 1024)
