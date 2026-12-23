@@ -64,30 +64,6 @@ STORAGE_COOLING_SHARE_RESTRICTION = 0.3  # Maximum percentage of the nominal coo
 K_DH = 0.25  # linear heat loss coefficient district heating network twin pipes groundfoss
 # Svendsen (2012) "Energy and exergy analysis of low temperature district heating network")
 
-# pipes location properties
-Z0 = 1.5  # location of pipe underground in m
-PSL = 1600  # heat capacity of ground in kg/m3 => should be density?
-CSL = 1300  # heat capacity of ground in J/kg K
-BSL = 1.5  # thermal conductivity of ground in W/m.K
-
-# Heat Exchangers
-U_COOL = 2500.0  # W/m2K
-U_HEAT = 2500.0  # W/m2K
-DT_HEAT = 5.0  # K - pinch delta at design conditions
-DT_COOL = 2.0  # K - pinch delta at design conditions
-
-# Heat pump
-HP_MAX_SIZE = 20.0E6  # max thermal design size [Wth]
-HP_MIN_SIZE = 1.0E6  # min thermal design size [Wth]
-HP_ETA_EX = 0.6  # exergetic efficiency of WSHP [L. Girardin et al., 2010]_
-HP_ETA_EX_COOL = 0.3  # https://www.sciencedirect.com/science/article/pii/S1164023502000833
-HP_DELTA_T_COND = 2.0  # pinch for condenser [K]
-HP_DELTA_T_EVAP = 2.0  # pinch for evaporator [K]
-HP_MAX_T_COND = 140 + KELVIN_CONVERSION  # max temperature at condenser [K]
-HP_AUXRATIO = 0.83  # Wdot_comp / Wdot_total (circulating pumps)
-HP_COP_MAX = 8.5  # maximum achieved by 3for2 21.05.18
-HP_COP_MIN = 2.7  # COP of typical air-to-air unit
-
 # Solar area to Wpeak
 ETA_AREA_TO_PEAK = 0.16  # Peak Capacity - Efficiency, how much kW per area there are, valid for PV and PVT (after Jimeno's J+)
 
