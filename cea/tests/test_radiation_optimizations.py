@@ -539,3 +539,76 @@ def test_calc_building_solids_preslices_elevation_map(monkeypatch):
     assert len(seen_shapes) == 1
     assert seen_shapes[0][0] < values.shape[0]
     assert seen_shapes[0][1] < values.shape[1]
+
+
+def test_feather_sensor_staging_isolates_run_and_publishes_identical_csv(tmp_path):
+    x0, y0 = 460000.0, 5240000.0
+    crs = "EPSG:32632"
+    zone_df = gpd.GeoDataFrame(
+        {"name": ["B1"], "height_ag": [6.0], "floors_ag": [2]},
+        geometry=[shapely.box(x0 + 20, y0 - 40, x0 + 30, y0 - 30)],
+        crs=crs,
+    )
+    surroundings_df = gpd.GeoDataFrame({"name": []}, geometry=[], crs=crs)
+    trees_df = gpd.GeoDataFrame(geometry=[], crs=crs)
+    arch_df = pd.DataFrame({
+        "name": ["B1"],
+        "wwr_west": [0.2], "wwr_east": [0.2], "wwr_north": [0.2], "wwr_south": [0.2],
+    }).set_index("name")
+    materials_df = pd.DataFrame({
+        "name": ["B1"],
+        "type_win": ["WIN1"], "type_wall": ["WALL1"], "type_roof": ["ROOF1"],
+    }).set_index("name")
+    grid_size = GridSize(roof=200, walls=200)
+    config = _make_streaming_config()
+
+    # Baseline direct CSV output (CRAX path: sensor_staging_dir=None)
+    direct_locator = _FakeInputLocator(tmp_path / "direct_out")
+    geometry_main(
+        config, zone_df, surroundings_df, trees_df, _make_mem_terrain(x0, y0), arch_df,
+        locator=direct_locator, grid_size=grid_size, selected_buildings={"B1"},
+        generate_terrain_tin=False,
+    )
+    direct_csv_path = direct_locator.get_radiation_metadata("B1")
+    direct_csv_bytes = open(direct_csv_path, "rb").read()
+    expected_meta = pd.read_csv(direct_csv_path)
+
+    # Staged Feather output (DAYSIM path)
+    staged_locator = _FakeInputLocator(tmp_path / "staged_out")
+    staging_dir = str(tmp_path / "staging_sensors")
+    geometry_main(
+        config, zone_df, surroundings_df, trees_df, _make_mem_terrain(x0, y0), arch_df,
+        rad_geometry_path=str(tmp_path / "scene.rad"),
+        rad_fragments_dir=str(tmp_path / "frags"),
+        building_surface_properties=materials_df,
+        locator=staged_locator, grid_size=grid_size, selected_buildings={"B1"},
+        sensor_staging_dir=staging_dir,
+    )
+    staged_feather_path = os.path.join(staging_dir, "B1_geometry.feather")
+    published_csv_path = staged_locator.get_radiation_metadata("B1")
+    assert os.path.exists(staged_feather_path)
+    assert not os.path.exists(published_csv_path)
+
+    # Simulate another concurrent job overwriting the shared scenario output CSV mid-run
+    staged_locator.ensure_parent_folder_exists(published_csv_path)
+    with open(published_csv_path, "w", encoding="utf-8") as f:
+        f.write("BUILDING,SURFACE\nOTHER,bogus\n")
+
+    n_active = int(((expected_meta["intersection"] == 0) & ~(
+        (expected_meta["TYPE"] == "undersides") & (expected_meta["Zcoor"] <= expected_meta["terrain_elevation"])
+    )).sum())
+    project = _FakeDaysimProject(
+        str(tmp_path / "daysim_staged"),
+        np.full((n_active, 2), 125.0, dtype=np.float32),
+    )
+    weatherfile = {"date": pd.date_range("2020-01-01", periods=2, freq="h")}
+
+    daysim.isolation_daysim(
+        0, _FakeCEADaySim(project), ["B1"], staged_locator, {}, write_sensor_data=False,
+        max_global=1000.0, weatherfile=weatherfile, sensor_staging_dir=staging_dir,
+    )
+
+    assert len(project.recorded_coords) == n_active
+    assert not os.path.exists(staged_feather_path)
+    assert os.path.exists(staged_locator.get_radiation_building("B1"))
+    assert open(published_csv_path, "rb").read() == direct_csv_bytes

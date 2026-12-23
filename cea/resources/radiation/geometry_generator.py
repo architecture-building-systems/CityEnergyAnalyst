@@ -357,6 +357,7 @@ def building_2d_to_3d(zone_df: gpd.GeoDataFrame,
                       locator: cea.inputlocator.InputLocator | None = None,
                       grid_size=None,
                       selected_buildings: set[str] | None = None,
+                      sensor_staging_dir: str | None = None,
                       ) -> Tuple[List[str], List[str]]:
     """Reconstruct 3D building geometries with windows, streaming Radiance fragments and
     sensor CSVs directly per building and discarding OCC objects immediately.
@@ -465,7 +466,9 @@ def building_2d_to_3d(zone_df: gpd.GeoDataFrame,
         rad_fragment_paths = [None] * n
         material_dicts = [None] * n
 
-    if selected_buildings is not None and locator is not None and grid_size is not None:
+    if selected_buildings is not None and (locator is not None or sensor_staging_dir is not None) and grid_size is not None:
+        if sensor_staging_dir is not None:
+            os.makedirs(sensor_staging_dir, exist_ok=True)
         generate_sensors_flags = [name in selected_buildings for name in zone_building_names]
     else:
         generate_sensors_flags = [False] * n
@@ -479,7 +482,8 @@ def building_2d_to_3d(zone_df: gpd.GeoDataFrame,
                                                           material_dicts,
                                                           repeat(locator, n),
                                                           repeat(grid_size, n),
-                                                          generate_sensors_flags)
+                                                          generate_sensors_flags,
+                                                          repeat(sensor_staging_dir, n))
 
     return geometry_3D_zone, geometry_3D_surroundings
 
@@ -541,6 +545,7 @@ def calc_building_geometry_zone(name: str,
                                 locator: cea.inputlocator.InputLocator | None = None,
                                 grid_size=None,
                                 generate_sensors: bool = False,
+                                sensor_staging_dir: str | None = None,
                                 ) -> str:
     """Reconstruct one zone building's 3D surfaces, optionally write its sensor CSV and stream
     its Radiance polygons to ``rad_fragment_path``, and discard the OCC objects on return.
@@ -623,11 +628,11 @@ def calc_building_geometry_zone(name: str,
 
     building_geometry = BuildingGeometry(**geometry_3D_zone, terrain_elevation=elevation)
     if generate_sensors:
-        if locator is None or grid_size is None:
-            raise ValueError("locator and grid_size are required when generate_sensors is True.")
+        if (locator is None and sensor_staging_dir is None) or grid_size is None:
+            raise ValueError("locator (or sensor_staging_dir) and grid_size are required when generate_sensors is True.")
         from cea.resources.radiation.daysim import write_building_sensors
 
-        write_building_sensors(name, building_geometry, locator, grid_size)
+        write_building_sensors(name, building_geometry, locator, grid_size, sensor_staging_dir=sensor_staging_dir)
     if rad_fragment_path is not None:
         if building_materials is None:
             raise ValueError("building_materials is required when rad_fragment_path is provided.")
@@ -1067,6 +1072,7 @@ def geometry_main(config: cea.config.Configuration,
                   grid_size=None,
                   selected_buildings: set[str] | None = None,
                   generate_terrain_tin: bool = True,
+                  sensor_staging_dir: str | None = None,
                   ) -> Tuple[np.ndarray | None,
                              List[str],
                              List[str],
@@ -1143,6 +1149,7 @@ def geometry_main(config: cea.config.Configuration,
                 locator=locator,
                 grid_size=grid_size,
                 selected_buildings=selected_buildings,
+                sensor_staging_dir=sensor_staging_dir,
             )
             fragment_paths = [os.path.join(rad_fragments_dir, f"zone_{i}.rad") for i in range(len(geometry_3D_zone))]
             surroundings_frag = os.path.join(rad_fragments_dir, "surroundings.rad")
@@ -1163,6 +1170,7 @@ def geometry_main(config: cea.config.Configuration,
             locator=locator,
             grid_size=grid_size,
             selected_buildings=selected_buildings,
+            sensor_staging_dir=sensor_staging_dir,
         )
 
     tree_surfaces = []

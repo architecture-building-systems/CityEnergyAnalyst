@@ -107,7 +107,8 @@ def buildings_to_simulate(settings, zone_building_names) -> list[str]:
     return names
 
 
-def run_daysim_simulation(cea_daysim: CEADaySim, zone_building_names, locator, settings, num_processes=1):
+def run_daysim_simulation(cea_daysim: CEADaySim, zone_building_names, locator, settings, num_processes=1,
+                          sensor_staging_dir: str | None = None):
     """Run DAYSIM radiation for the selected buildings (`buildings_to_simulate`), in
     chunks of `settings.n_buildings_in_chunk`, and write each building's radiation CSV."""
     weather_path = locator.get_weather_file()
@@ -133,7 +134,7 @@ def run_daysim_simulation(cea_daysim: CEADaySim, zone_building_names, locator, s
     if num_chunks == 1:
         daysim.isolation_daysim(
             0, cea_daysim, chunks[0], locator, radiance_parameters, write_sensor_data,
-            max_global, weatherfile)
+            max_global, weatherfile, sensor_staging_dir=sensor_staging_dir)
     else:
         vectorize(daysim.isolation_daysim, num_processes)(
             range(0, num_chunks),
@@ -143,7 +144,8 @@ def run_daysim_simulation(cea_daysim: CEADaySim, zone_building_names, locator, s
             repeat(radiance_parameters, num_chunks),
             repeat(write_sensor_data, num_chunks),
             repeat(max_global, num_chunks),
-            repeat(weatherfile, num_chunks)
+            repeat(weatherfile, num_chunks),
+            repeat(sensor_staging_dir, num_chunks)
         )
 
 
@@ -205,6 +207,7 @@ def main(config: cea.config.Configuration):
     daysim_staging_location = os.path.join(locator.get_temporary_folder(), 'cea_radiation')
     cea_daysim = CEADaySim(daysim_staging_location, daysim_bin_path)
     rad_fragments_dir = os.path.join(daysim_staging_location, 'rad_fragments')
+    sensor_staging_dir = os.path.join(daysim_staging_location, 'sensor_metadata')
 
     # create radiance input files
     print("Creating radiance material file")
@@ -232,6 +235,7 @@ def main(config: cea.config.Configuration):
         locator=locator,
         grid_size=grid_size,
         selected_buildings=selected_buildings,
+        sensor_staging_dir=sensor_staging_dir,
     )
 
     if len(tree_surfaces) > 0:
@@ -248,7 +252,8 @@ def main(config: cea.config.Configuration):
 
     time1 = time.time()
     run_daysim_simulation(cea_daysim, zone_building_names, locator, config.radiation,
-                          num_processes=config.get_number_of_processes())
+                          num_processes=config.get_number_of_processes(),
+                          sensor_staging_dir=sensor_staging_dir)
 
     # Remove staging location after everything is successful
     shutil.rmtree(daysim_staging_location)

@@ -158,9 +158,15 @@ def _is_active_sensor(srf_type: str,
 
 def write_building_sensors(building_name: str,
                            building_geometry: BuildingGeometry,
-                           locator: InputLocator,
-                           grid_size: GridSize) -> pd.DataFrame:
-    """Generate sensor points for one building and write its ``_geometry.csv`` metadata file."""
+                           locator: InputLocator | None,
+                           grid_size: GridSize,
+                           sensor_staging_dir: str | None = None) -> pd.DataFrame:
+    """Generate sensor points for one building and write its metadata.
+
+    When ``sensor_staging_dir`` is provided, writes a zstd-compressed Feather file there so
+    DAYSIM chunks read run-local inputs and publish ``_geometry.csv`` with their results.
+    Otherwise writes ``_geometry.csv`` directly to ``locator.get_radiation_metadata(...)``.
+    """
     (sensors_dir_building,
      sensors_coords_building,
      sensors_type_building,
@@ -182,13 +188,21 @@ def write_building_sensors(building_name: str,
                                 'Zdir': [x[2] for x in sensors_dir_building],
                                 'AREA_m2': sensors_area_building,
                                 'TYPE': sensors_type_building})
-    locator.ensure_parent_folder_exists(locator.get_radiation_metadata(building_name))
-    metadata_df.to_csv(locator.get_radiation_metadata(building_name), index=False)
+    if sensor_staging_dir is not None:
+        os.makedirs(sensor_staging_dir, exist_ok=True)
+        staged_path = os.path.join(sensor_staging_dir, f"{building_name}_geometry.feather")
+        feather.write_feather(metadata_df, staged_path, compression="zstd")
+    else:
+        if locator is None:
+            raise ValueError("locator is required when sensor_staging_dir is None.")
+        metadata_path = locator.get_radiation_metadata(building_name)
+        locator.ensure_parent_folder_exists(metadata_path)
+        metadata_df.to_csv(metadata_path, index=False)
     return metadata_df
 
 
-def read_sensors_zone(building_names, locator: InputLocator):
-    """Read pre-generated ``_geometry.csv`` sensor metadata files for a DAYSIM chunk."""
+def read_sensors_zone(building_names, locator: InputLocator, sensor_staging_dir: str | None = None):
+    """Read pre-generated sensor metadata files for a DAYSIM chunk."""
     sensors_coords_zone = []
     sensors_dir_zone = []
     sensors_total_number_list = []
@@ -199,7 +213,11 @@ def read_sensors_zone(building_names, locator: InputLocator):
     metadata_zone = []
 
     for building_name in building_names:
-        metadata_df = pd.read_csv(locator.get_radiation_metadata(building_name), float_precision="round_trip")
+        if sensor_staging_dir is not None:
+            staged_path = os.path.join(sensor_staging_dir, f"{building_name}_geometry.feather")
+            metadata_df = feather.read_feather(staged_path)
+        else:
+            metadata_df = pd.read_csv(locator.get_radiation_metadata(building_name), float_precision="round_trip")
         coords = list(zip(metadata_df['Xcoor'].tolist(), metadata_df['Ycoor'].tolist(), metadata_df['Zcoor'].tolist()))
         dirs = list(zip(metadata_df['Xdir'].tolist(), metadata_df['Ydir'].tolist(), metadata_df['Zdir'].tolist()))
         sensors_code = metadata_df['SURFACE'].tolist()
@@ -224,7 +242,7 @@ def read_sensors_zone(building_names, locator: InputLocator):
 
 
 def isolation_daysim(chunk_n, cea_daysim: CEADaySim, building_names, locator, radiance_parameters, write_sensor_data,
-                     max_global, weatherfile):
+                     max_global, weatherfile, sensor_staging_dir: str | None = None):
     # initialize daysim project
     daysim_project = cea_daysim.initialize_daysim_project('chunk_{n}'.format(n=chunk_n))
     print('Creating daysim project in: {daysim_dir}'.format(daysim_dir=daysim_project.project_path))
@@ -237,7 +255,7 @@ def isolation_daysim(chunk_n, cea_daysim: CEADaySim, building_names, locator, ra
      sensors_code_zone,
      sensor_intersection_zone,
      sensors_active_zone,
-     metadata_zone) = read_sensors_zone(building_names, locator)
+     metadata_zone) = read_sensors_zone(building_names, locator, sensor_staging_dir=sensor_staging_dir)
 
     active_mask = np.asarray(sensors_active_zone, dtype=bool)
     active_coords = [c for c, active in zip(sensors_coords_zone, active_mask) if active]
@@ -291,12 +309,24 @@ def isolation_daysim(chunk_n, cea_daysim: CEADaySim, building_names, locator, ra
         items_sensor_name_and_result = pd.DataFrame(sensor_data, index=sensor_code)
 
         # create summary and save to disk
+        if sensor_staging_dir is not None:
+            metadata_path = locator.get_radiation_metadata(building_name)
+            locator.ensure_parent_folder_exists(metadata_path)
+            metadata_df.to_csv(metadata_path, index=False)
+
         date = weatherfile["date"]
         write_aggregated_results(building_name, items_sensor_name_and_result, locator, date, geometry=metadata_df)
 
         if write_sensor_data:
             sensor_data_path = locator.get_radiation_building_sensors(building_name)
             write_sensor_results(sensor_data_path, items_sensor_name_and_result)
+
+        if sensor_staging_dir is not None:
+            staged_path = os.path.join(sensor_staging_dir, f"{building_name}_geometry.feather")
+            try:
+                os.remove(staged_path)
+            except FileNotFoundError:
+                pass
 
         # Increase sensor index
         index = index + sensors_number
