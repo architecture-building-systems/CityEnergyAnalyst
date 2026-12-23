@@ -119,3 +119,34 @@ class TestDatabase(unittest.TestCase):
         self.assertIn('archetypes', schema)
         self.assertIn('assemblies', schema)
         self.assertIn('components', schema)
+
+    def test_supply_assembly_component_codes_exist(self):
+        """Every component referenced by supply assemblies exists in COMPONENTS/CONVERSION."""
+        import glob
+
+        supply_files = ("SUPPLY_HEATING.csv", "SUPPLY_COOLING.csv", "SUPPLY_HOTWATER.csv")
+        component_cols = ("primary_components", "secondary_components", "tertiary_components")
+
+        for region in ("CH", "DE", "SG"):
+            region_dir = os.path.join(databases_folder_path, region)
+            conversion_codes = set()
+            for csv_path in glob.glob(os.path.join(region_dir, "COMPONENTS", "CONVERSION", "*.csv")):
+                df = pd.read_csv(csv_path)
+                if "code" in df.columns:
+                    conversion_codes.update(df["code"].dropna().astype(str).str.strip())
+
+            missing = []
+            for supply_file in supply_files:
+                supply_path = os.path.join(region_dir, "ASSEMBLIES", "SUPPLY", supply_file)
+                df = pd.read_csv(supply_path)
+                self.assertIn("primary_components", df.columns, f"{region} {supply_file}")
+                for _, row in df.iterrows():
+                    for col in component_cols:
+                        if col not in df.columns or pd.isna(row[col]):
+                            continue
+                        # Final energy looks up each cell unmodified as a single code
+                        code = str(row[col])
+                        if code != "-" and code not in conversion_codes:
+                            missing.append((supply_file, row.get("code"), col, code))
+
+            self.assertEqual(missing, [], f"Missing conversion components in {region}: {missing}")
