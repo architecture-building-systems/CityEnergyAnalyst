@@ -11,8 +11,6 @@ condensing natural gas boiler,BO3,gas,Cgas,1,20000,W,0.93,26.5,82,126,USD-2015,0
 condensing natural gas boiler,BO3,gas,Cgas,20000,30000,W,0.95,26.5,82,126,USD-2015,0,0.12755102,1,0,0,20,5,5,"1,176 EUR 2022 = 1 USD 2016",KEA Badenwürttemberg Technikkatalog
 condensing natural gas boiler,BO3,gas,Cgas,30000,60000,W,0.95,26.5,82,126,USD-2015,0,0.110544218,1,0,0,20,5,5,"1,176 EUR 2022 = 1 USD 2017",KEA Badenwürttemberg Technikkatalog
 condensing natural gas boiler,BO3,gas,Cgas,60000,10000000000,W,0.95,26.5,82,126,USD-2015,0,0.106292517,1,0,0,20,5,5,"1,176 EUR 2022 = 1 USD 2017",KEA Badenwürttemberg Technikkatalog
-coal-fired furnace,BO4,coal,Ccoa,1,20000,W,0.75,26.5,90,160,USD-2015,91136,0.4,1.0,0,0,20,5,5,,EU – Ecodesign solid fuel boilers; corrected cost formula (linear)
-coal-fired furnace,BO4,coal,Ccoa,20000,10000000000,W,0.77,26.5,90,160,USD-2015,91136,0.4,1.0,0,0,20,5,5,,EU – Ecodesign solid fuel boilers; corrected cost formula (linear)
 electrical boiler,BO5,electricity,E230AC,1,10000000000,W,1,26.5,82,126,USD-2015,0,0.290816327,1,0,0,20,6,5,"1,176 EUR 2022 = 1 USD 2017",KEA Badenwürttemberg Technikkatalog
 wood-furnace,BO6,wood,Cwod,1,30000,W,0.94,26.5,82,126,USD-2015,0,0.948129252,1,0,0,20,6,5,"1,176 EUR 2022 = 1 USD 2020",KEA Badenwürttemberg Technikkatalog
 wood-furnace,BO6,wood,Cwod,30000,60000,W,0.94,26.5,82,126,USD-2015,0,0.453231293,1,0,0,20,6,5,"1,176 EUR 2022 = 1 USD 2021",KEA Badenwürttemberg Technikkatalog
