@@ -123,7 +123,6 @@ class TestDatabase(unittest.TestCase):
     def test_supply_assembly_component_codes_exist(self):
         """Every component referenced by supply assemblies exists in COMPONENTS/CONVERSION."""
         import glob
-        import re
 
         supply_files = ("SUPPLY_HEATING.csv", "SUPPLY_COOLING.csv", "SUPPLY_HOTWATER.csv")
         component_cols = ("primary_components", "secondary_components", "tertiary_components")
@@ -144,7 +143,10 @@ class TestDatabase(unittest.TestCase):
                     for col in component_cols:
                         if col not in df.columns or pd.isna(row[col]):
                             continue
-                        for code in re.split(r"[,;]", str(row[col])):
+                        # Final energy looks up the primary cell as a single code, so don't split it
+                        value = str(row[col])
+                        codes = [value] if col == "primary_components" else value.split(",")
+                        for code in codes:
                             code = code.strip()
                             if not code or code == "-":
                                 continue
