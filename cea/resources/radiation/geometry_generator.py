@@ -25,6 +25,7 @@ from OCC.Core.gp import gp_Pnt, gp_Lin, gp_Ax1, gp_Dir
 from osgeo import osr, gdal
 from py4design import urbangeom
 from scipy.spatial import Delaunay
+from shapely import STRtree, box as shapely_box
 from typing import TYPE_CHECKING, List, Tuple, Literal
 
 import cea
@@ -260,10 +261,10 @@ def calc_building_solids(buildings_df: gpd.GeoDataFrame,
 
     z_levels = [calc_z_levels(v, h, n) for v, h, n in zip(void_heights, height, enclosed_floors)]
 
-    n = len(geometries)
+    elevation_maps = [elevation_map.get_elevation_map_from_geometry(geom) for geom in geometries]
     out = cea.utilities.parallel.vectorize(process_geometries, num_processes,
                                            on_complete=print_terrain_intersection_progress)(
-        geometries, repeat(elevation_map, n), z_levels)
+        geometries, elevation_maps, z_levels)
 
     solids, elevations = zip(*out)
     return list(solids), list(elevations)
@@ -273,6 +274,12 @@ def calc_building_solids(buildings_df: gpd.GeoDataFrame,
 # degenerate face that can stop the solid from closing. A void deck sitting exactly on a
 # storey line is the ordinary way to hit this, so it must be handled, not guarded against.
 Z_LEVEL_TOLERANCE_M = 1e-6
+
+# Offset outward from each surface centroid before testing whether it lies inside another solid.
+ADJACENCY_OFFSET_M = 0.1
+# Padding around each building's 3D AABB when querying nearby solids so offset test points
+# near adjacent walls are guaranteed to be included.
+ADJACENCY_QUERY_PADDING_M = 0.2
 
 
 def calc_z_levels(void_height: float, height_ag: float, enclosed_floors: float) -> list:
@@ -322,7 +329,7 @@ def process_geometries(geometry: shapely.Polygon,
 
     :param geometry: one building geometry from the buildings GeoDataFrame.
     :type geometry: shapely.Polygon
-    :param elevation_map: the elevation map for the whole site.
+    :param elevation_map: cropped elevation map covering ``geometry``.
     :type elevation_map: ElevationMap
     :param z_levels: ascending heights in metres of the faces making up the solid, from
         `calc_z_levels`. The first is the underside, the last is the roof.
@@ -332,9 +339,8 @@ def process_geometries(geometry: shapely.Polygon,
     :return: the elevation of the terrain at the footprint of the building.
     :rtype: float
     """
-    elevation_map_for_geometry = elevation_map.get_elevation_map_from_geometry(geometry)
     # burn buildings footprint into the terrain and return the location of the new face
-    face_footprint, elevation = burn_buildings(geometry, elevation_map_for_geometry, 1e-12)
+    face_footprint, elevation = burn_buildings(geometry, elevation_map, 1e-12)
     # create floors and form a solid
     building_solid = calc_solid(face_footprint, z_levels)
 
@@ -433,9 +439,11 @@ def building_2d_to_3d(zone_df: gpd.GeoDataFrame,
                                                                           on_complete=print_progress)
 
     if not neglect_adjacent_buildings:
-        all_building_solid_list = np.append(zone_building_solid_list, surroundings_building_solid_list)
+        nearby_solids_per_zone = _find_nearby_solids_per_zone(
+            zone_building_solid_list, surroundings_building_solid_list
+        )
     else:
-        all_building_solid_list = []
+        nearby_solids_per_zone = [[] for _ in range(n)]
         surroundings_building_solid_list = []
 
     wwr_tuples = [
@@ -464,9 +472,8 @@ def building_2d_to_3d(zone_df: gpd.GeoDataFrame,
 
     geometry_3D_zone = calc_zone_geometry_multiprocessing(zone_building_names,
                                                           zone_building_solid_list,
-                                                          repeat(all_building_solid_list, n),
+                                                          nearby_solids_per_zone,
                                                           wwr_tuples,
-                                                          repeat(neglect_adjacent_buildings, n),
                                                           zone_elevations,
                                                           rad_fragment_paths,
                                                           material_dicts,
@@ -485,15 +492,27 @@ def print_terrain_intersection_progress(i, n, _, __):
     print("Creating geometry for building {i} completed out of {n}".format(i=i + 1, n=n))
 
 
-def are_buildings_close_to_eachother(x_1, y_1, solid2, dist=100):
-    box2 = calculate.get_bounding_box(solid2)
-    x_2 = box2[0]
-    y_2 = box2[1]
-    delta = math.sqrt((y_2 - y_1) ** 2 + (x_2 - x_1) ** 2)
-    if delta <= dist:
-        return True
-    else:
-        return False
+def _find_nearby_solids_per_zone(
+    zone_solids: List[TopoDS_Solid],
+    surroundings_solids: List[TopoDS_Solid],
+    padding: float = ADJACENCY_QUERY_PADDING_M,
+) -> List[List[Tuple[TopoDS_Solid, Tuple[float, float, float, float, float, float]]]]:
+    """Precompute 3D AABBs once and return only solids overlapping each zone building's padded AABB."""
+    all_solids = list(zone_solids) + list(surroundings_solids)
+    all_boxes = [calculate.get_bounding_box(solid) for solid in all_solids]
+    tree = STRtree([shapely_box(b[0], b[1], b[3], b[4]) for b in all_boxes])
+
+    nearby_per_zone = []
+    for i in range(len(zone_solids)):
+        xmin, ymin, zmin, xmax, ymax, zmax = all_boxes[i]
+        candidates = tree.query(shapely_box(xmin - padding, ymin - padding, xmax + padding, ymax + padding))
+        nearby = [
+            (all_solids[int(j)], all_boxes[int(j)])
+            for j in candidates
+            if all_boxes[int(j)][2] <= zmax + padding and all_boxes[int(j)][5] >= zmin - padding
+        ]
+        nearby_per_zone.append(nearby)
+    return nearby_per_zone
 
 
 class BuildingGeometry(object):
@@ -514,9 +533,8 @@ class BuildingGeometry(object):
 
 def calc_building_geometry_zone(name: str,
                                 building_solid: TopoDS_Solid,
-                                all_building_solid_list: List[TopoDS_Solid],
+                                nearby_solids: List[Tuple[TopoDS_Solid, Tuple[float, float, float, float, float, float]]],
                                 wwr_by_orientation: Tuple[float, float, float, float],
-                                neglect_adjacent_buildings: bool,
                                 elevation: float,
                                 rad_fragment_path: str | None = None,
                                 building_materials: dict[str, str] | None = None,
@@ -533,12 +551,11 @@ def calc_building_geometry_zone(name: str,
         a closed geometry representing the building external shells, 
         made from footprint + vertical external walls + roof (without windows).
     :type building_solid: OCCsolid
-    :param all_building_solid_list: a list of all_building_solid_list, or an empty list if `neglect_adjacent_buildings == True`.
-    :type all_building_solid_list: list[OCCsolid]
+    :param nearby_solids: ``(solid, bbox)`` pairs for solids overlapping this building's padded
+        3D AABB, or an empty list if adjacent buildings are neglected.
+    :type nearby_solids: list[tuple[OCCsolid, tuple[float, float, float, float, float, float]]]
     :param wwr_by_orientation: ``(wwr_west, wwr_east, wwr_north, wwr_south)`` window-to-wall ratios.
     :type wwr_by_orientation: tuple[float, float, float, float]
-    :param neglect_adjacent_buildings: True if no adjacency of other buildings is considered.
-    :type neglect_adjacent_buildings: bool
     :param elevation: elevation of building footprint's middle point.
     :type elevation: float
     :param rad_fragment_path: optional path to stream this building's Radiance polygons into.
@@ -563,18 +580,6 @@ def calc_building_geometry_zone(name: str,
     normals_win = []
     intersect_wall = []
 
-    # check if buildings are close together and it merits to check the intersection
-    # close together is defined as:
-    # if two building bounding boxes' southwest corner are smaller than 100m on their xy-plane projection (ignoring z-axis).
-    # TODO: maybe also check if one building's top roof is within another building's volume when two buildings are stacked.
-    potentially_intersecting_solids = []
-    if not neglect_adjacent_buildings:
-        box = calculate.get_bounding_box(building_solid)
-        x, y = box[0], box[1]
-        for solid in all_building_solid_list:
-            if are_buildings_close_to_eachother(x, y, solid):
-                potentially_intersecting_solids.append(solid)
-
     # identify building surfaces according to angle:
     face_list = fetch.faces_frm_solid(building_solid)
     facade_list_north, facade_list_west, \
@@ -585,7 +590,7 @@ def calc_building_geometry_zone(name: str,
 
     def process_facade(facade_list, wwr, orientation_label):
         window, wall, normals_window, normals_wall, wall_intersects = calc_windows_walls(
-            facade_list, wwr, potentially_intersecting_solids)
+            facade_list, wwr, nearby_solids)
         if len(window) != 0:
             window_list.extend(window)
             orientation_win.extend([orientation_label] * len(window))
@@ -602,10 +607,10 @@ def calc_building_geometry_zone(name: str,
 
     intersect_windows = [0] * len(window_list)
 
-    _, _, _, normals_roof, intersect_roof = calc_windows_walls(roof_list, 0.0, potentially_intersecting_solids)
+    _, _, _, normals_roof, intersect_roof = calc_windows_walls(roof_list, 0.0, nearby_solids)
     orientation_roofs = ["top"] * len(roof_list)
 
-    _, _, _, normals_footprint, intersect_footprint = calc_windows_walls(footprint_list, 0.0, potentially_intersecting_solids)
+    _, _, _, normals_footprint, intersect_footprint = calc_windows_walls(footprint_list, 0.0, nearby_solids)
     orientation_footprint = ["bottom"] * len(footprint_list)
 
     geometry_3D_zone = {"name": name, "footprint": footprint_list,
@@ -705,25 +710,11 @@ def calc_solid(face_footprint: TopoDS_Face,
     :rtype: OCCsolid
     """
     # create faces for every level and extrude the solid
-
-    def cal_face_list(dist2mve):
-        """
-        This function moves the face_footprint up to the given height.
-
-        :param dist2mve: height in metres to offset the face to.
-        :type dist2mve: float
-        :return: vertically offset face at the given height
-        :rtype: OCCface
-        """
-        # get midpt of face
-        orig_pt = calculate.face_midpt(face_footprint)
-        # move the pt to the level
-        dest_pt = modify.move_pt(orig_pt, (0, 0, 1), dist2mve)
-        moved_face = modify.move(orig_pt, dest_pt, face_footprint)
-
-        return moved_face
-
-    moved_face_list = np.vectorize(cal_face_list)(z_levels)
+    orig_pt = calculate.face_midpt(face_footprint)
+    moved_face_list = [
+        modify.move(orig_pt, modify.move_pt(orig_pt, (0, 0, 1), dist2mve), face_footprint)
+        for dist2mve in z_levels
+    ]
     # make checks to satisfy a closed geometry also called a shell
 
     vertical_shell = construct.make_loft(moved_face_list)
@@ -742,31 +733,26 @@ def calc_solid(face_footprint: TopoDS_Face,
     return bldg_solid
 
 
-class Points(object):
-    def __init__(self, point_to_evaluate):
-        self.point_to_evaluate = point_to_evaluate
-
-
-def calc_windows_walls(facade_list: List[TopoDS_Face], 
-                       wwr: float, 
-                       potentially_intersecting_solids: List[TopoDS_Solid],
-                       ) -> Tuple[List[TopoDS_Face], 
-                                  List[TopoDS_Face], 
-                                  List[Tuple[float, float, float]], 
-                                  List[Tuple[float, float, float]], 
+def calc_windows_walls(facade_list: List[TopoDS_Face],
+                       wwr: float,
+                       potentially_intersecting_solids: List[Tuple[TopoDS_Solid, Tuple[float, float, float, float, float, float]]],
+                       ) -> Tuple[List[TopoDS_Face],
+                                  List[TopoDS_Face],
+                                  List[Tuple[float, float, float]],
+                                  List[Tuple[float, float, float]],
                                   List[Literal[0, 1]]]:
     """
-    Classify each façade face as window or wall, generate any required geometry 
+    Classify each façade face as window or wall, generate any required geometry
     (triangulated wall panels, punched windows), and return normals plus an intersection flag.
 
     :param facade_list: a list of vertical faces representing the facades of a building.
     :type facade_list: list[OCCface]
     :param wwr: window to wall ratio, ranges from 0 to 1.
     :type wwr: float
-    :param potentially_intersecting_solids: 
-        all buildings from the site that might intersect with the currently analysed building facade. 
-        It could be an empty list, but if it's not, it will contain the building itself as well.
-    :type potentially_intersecting_solids: list[OCCsolid]
+    :param potentially_intersecting_solids:
+        ``(solid, bbox)`` pairs for buildings that might intersect with the currently analysed
+        building facade. May be empty; when non-empty it may contain the building itself.
+    :type potentially_intersecting_solids: list[tuple[OCCsolid, tuple[float, float, float, float, float, float]]]
     :raises ValueError: if wwr is not `float` or cannot be turned into `float`, raise ValueError.
     :return: windows on the facade surfaces.
     :rtype: list[OCCface]
@@ -774,7 +760,7 @@ def calc_windows_walls(facade_list: List[TopoDS_Face],
     :rtype: list[OCCface]
     :return: window surface normal vectors.
     :rtype: list[tuple[float, float, float]]
-    :return: unit normals for every element in the previous *wall_list* 
+    :return: unit normals for every element in the previous *wall_list*
     (duplicates exist because walls may be triangulated).
     :rtype: list[tuple[float, float, float]]
     :return: `1` if the original surface intersects with any other solid, or `0` otherwise.
@@ -785,7 +771,6 @@ def calc_windows_walls(facade_list: List[TopoDS_Face],
     normals_win = []
     normals_wall = []
     wall_intersects = []
-    number_intersecting_solids = len(potentially_intersecting_solids)
     for surface_facade in facade_list:
         # get coordinates of surface
         ref_pypt = calculate.face_midpt(surface_facade)
@@ -793,14 +778,15 @@ def calc_windows_walls(facade_list: List[TopoDS_Face],
 
         # evaluate if the surface intersects any other solid (important to erase non-active surfaces in the building
         # simulation model)
-        data_point = Points(modify.move_pt(ref_pypt, standard_normal, 0.1))
+        pt = modify.move_pt(ref_pypt, standard_normal, ADJACENCY_OFFSET_M)
+        px, py, pz = pt
 
-        if number_intersecting_solids:
-            # flag weather it intersects a surrounding geometry
-            intersects = np.vectorize(calc_intersection_face_solid)(potentially_intersecting_solids, data_point)
-            intersects = sum(intersects)
-        else:
-            intersects = 0
+        intersects = 0
+        for solid, (xmin, ymin, zmin, xmax, ymax, zmax) in potentially_intersecting_solids:
+            if xmin <= px <= xmax and ymin <= py <= ymax and zmin <= pz <= zmax:
+                if calc_intersection_face_solid(solid, pt):
+                    intersects = 1
+                    break
 
         if intersects > 0:  # the face intersects so it is a partition wall, and no window is created
             wall_list.append(surface_facade)
@@ -835,14 +821,10 @@ def calc_windows_walls(facade_list: List[TopoDS_Face],
     return window_list, wall_list, normals_win, normals_wall, wall_intersects
 
 
-def calc_intersection_face_solid(potentially_intersecting_solid, point):
+def calc_intersection_face_solid(potentially_intersecting_solid: TopoDS_Solid,
+                                 point: Tuple[float, float, float]) -> bool:
     with cea.utilities.devnull():
-        point_in_solid = calculate.point_in_solid(point.point_to_evaluate, potentially_intersecting_solid)
-    if point_in_solid:
-        intersects = 1
-    else:
-        intersects = 0
-    return intersects
+        return bool(calculate.point_in_solid(point, potentially_intersecting_solid))
 
 
 class ElevationMap(object):
@@ -1052,19 +1034,21 @@ def check_terrain_bounds(zone_df, surroundings_df, trees_df, terrain_raster):
                          'Bounds of terrain must be larger than the total bounds of the scene.')
 
 
-def tree_geometry_generator(tree_df, terrain_raster, num_processes: int = 1):
+def tree_geometry_generator(tree_df, terrain_raster, num_processes: int = 1,
+                            elevation_map: ElevationMap | None = None):
     terrian_projection = terrain_raster.GetProjection()
     proj4_str = osr.SpatialReference(wkt=terrian_projection).ExportToProj4()
     tree_df = tree_df.to_crs(proj4_str)
 
-    elevation_map = ElevationMap.read_raster(terrain_raster)
+    if elevation_map is None:
+        elevation_map = ElevationMap.read_raster(terrain_raster)
 
     # a tree of no height is nothing to cast a shadow, and a zero-height loft cannot close into a solid
     tree_df = tree_df[tree_df['height_tc'] > Z_LEVEL_TOLERANCE_M]
 
-    n = len(tree_df)
+    tree_elevation_maps = [elevation_map.get_elevation_map_from_geometry(geom) for geom in tree_df['geometry']]
     out = cea.utilities.parallel.vectorize(process_geometries, num_processes)(
-        tree_df['geometry'], repeat(elevation_map, n), [[0, z] for z in tree_df['height_tc']])
+        tree_df['geometry'], tree_elevation_maps, [[0, z] for z in tree_df['height_tc']])
     surfaces = [fetch.faces_frm_solid(solid) for (solid, _) in out]
 
     return surfaces
@@ -1184,7 +1168,9 @@ def geometry_main(config: cea.config.Configuration,
     tree_surfaces = []
     if len(trees_df.geometry) > 0:
         print("Creating tree surfaces")
-        tree_surfaces = tree_geometry_generator(trees_df, terrain_raster, config.get_number_of_processes())
+        tree_surfaces = tree_geometry_generator(
+            trees_df, terrain_raster, config.get_number_of_processes(), elevation_map=elevation_map
+        )
 
     return terrain_tin, geometry_3D_zone, geometry_3D_surroundings, tree_surfaces
 

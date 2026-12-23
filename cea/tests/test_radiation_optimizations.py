@@ -15,9 +15,16 @@ from py4design import urbangeom
 from py4design.py3dmodel import calculate, construct
 from pyarrow import feather
 
-from cea.resources.radiation import daysim
+from cea.resources.radiation import daysim, geometry_generator
 from cea.resources.radiation.daysim import GridSize
-from cea.resources.radiation.geometry_generator import BuildingGeometry, ElevationMap, calc_building_solids, geometry_main
+from cea.resources.radiation.geometry_generator import (
+    BuildingGeometry,
+    ElevationMap,
+    _find_nearby_solids_per_zone,
+    calc_building_solids,
+    calc_windows_walls,
+    geometry_main,
+)
 from cea.resources.radiation.radiance import DaySimProject, write_surface_polygons
 
 
@@ -427,3 +434,108 @@ def test_eval_ill_fast_parser_matches_daysim_format(tmp_path):
     # Empty file
     ill_file.write_text("", encoding="utf-8")
     assert proj.eval_ill().shape == (0, 0)
+
+
+def test_strtree_adjacency_detects_touching_large_building(tmp_path):
+    x0, y0 = 460000.0, 5240000.0
+    crs = "EPSG:32632"
+    # A is 150 m wide (SW corners of A and B are 150 m apart, which the old 100 m SW-corner heuristic missed)
+    zone_df = gpd.GeoDataFrame(
+        {"name": ["A", "B", "C"], "height_ag": [12.0, 12.0, 12.0], "floors_ag": [4, 4, 4]},
+        geometry=[
+            shapely.box(x0 + 20, y0 - 40, x0 + 170, y0 - 30),
+            shapely.box(x0 + 170, y0 - 40, x0 + 180, y0 - 30),
+            shapely.box(x0 + 320, y0 - 40, x0 + 330, y0 - 30),
+        ],
+        crs=crs,
+    )
+    surroundings_df = gpd.GeoDataFrame({"name": []}, geometry=[], crs=crs)
+    trees_df = gpd.GeoDataFrame(geometry=[], crs=crs)
+    arch_df = pd.DataFrame({
+        "name": ["A", "B", "C"],
+        "wwr_west": [0.2, 0.2, 0.2],
+        "wwr_east": [0.2, 0.2, 0.2],
+        "wwr_north": [0.2, 0.2, 0.2],
+        "wwr_south": [0.2, 0.2, 0.2],
+    }).set_index("name")
+    materials_df = pd.DataFrame({
+        "name": ["A", "B", "C"],
+        "type_win": ["WIN1"] * 3,
+        "type_wall": ["WALL1"] * 3,
+        "type_roof": ["ROOF1"] * 3,
+    }).set_index("name")
+
+    terrain = _make_mem_terrain(x0, y0, cell_size=10.0, nx=40, ny=10, elev=10.0)
+    em = ElevationMap.read_raster(terrain)
+    solids, _ = calc_building_solids(zone_df.set_index("name"), 0.0, em, num_processes=1)
+    nearby = _find_nearby_solids_per_zone(solids, [])
+    assert len(nearby[0]) == 2  # A and B
+    assert len(nearby[1]) == 2  # A and B
+    assert len(nearby[2]) == 1  # C only
+
+    locator = _FakeInputLocator(tmp_path / "out")
+    geometry_main(
+        _make_streaming_config(), zone_df, surroundings_df, trees_df,
+        terrain, arch_df,
+        rad_geometry_path=str(tmp_path / "scene.rad"),
+        rad_fragments_dir=str(tmp_path / "frags"),
+        building_surface_properties=materials_df,
+        locator=locator,
+        grid_size=GridSize(roof=200, walls=200),
+        selected_buildings={"A", "B", "C"},
+    )
+
+    meta_a = pd.read_csv(locator.get_radiation_metadata("A"))
+    meta_b = pd.read_csv(locator.get_radiation_metadata("B"))
+    meta_c = pd.read_csv(locator.get_radiation_metadata("C"))
+    assert (meta_a[(meta_a["TYPE"] == "walls") & (meta_a["orientation"] == "east")]["intersection"] == 1).all()
+    assert (meta_b[(meta_b["TYPE"] == "walls") & (meta_b["orientation"] == "west")]["intersection"] == 1).all()
+    assert (meta_c[meta_c["TYPE"] == "walls"]["intersection"] == 0).all()
+
+
+def test_calc_windows_walls_aabb_rejects_and_short_circuits(monkeypatch):
+    calls = []
+
+    def spy_point_in_solid(pt, solid):
+        calls.append(solid)
+        return solid == "hit_1"
+
+    monkeypatch.setattr(calculate, "point_in_solid", spy_point_in_solid)
+    wall = _make_wall_face(0.0, 4.0, 0.0, 10.0, 13.0)
+
+    # Normal points outward along -Y; outward-offset point lies outside the building's own AABB,
+    # and wwr=0.3 splits the exposed wall into the 4-trapezoid analytic frame.
+    self_bbox = (0.0, 0.0, 10.0, 4.0, 10.0, 13.0)
+    _, _, _, _, intersects = calc_windows_walls([wall], 0.3, [("self_solid", self_bbox)])
+    assert intersects == [0, 0, 0, 0]
+    assert calls == []
+
+    # When two solids' AABBs contain the offset point, stop after the first True hit
+    hit_bbox = (-1.0, -1.0, 9.0, 5.0, 1.0, 14.0)
+    _, _, _, _, intersects = calc_windows_walls([wall], 0.3, [("hit_1", hit_bbox), ("hit_2", hit_bbox)])
+    assert intersects == [1]
+    assert calls == ["hit_1"]
+
+
+def test_calc_building_solids_preslices_elevation_map(monkeypatch):
+    seen_shapes = []
+    real_process = geometry_generator.process_geometries
+
+    def spy_process(geom, em, z_levels):
+        seen_shapes.append(em.elevation_map.shape)
+        return real_process(geom, em, z_levels)
+
+    monkeypatch.setattr(geometry_generator, "process_geometries", spy_process)
+
+    values = np.full((100, 100), 10.0)
+    em = ElevationMap(values, np.arange(100) * 10.0, np.arange(99, -1, -1) * 10.0, 10.0, -10.0, -9999.0)
+    gdf = gpd.GeoDataFrame(
+        {"height_ag": [9.0], "floors_ag": [3]},
+        geometry=[shapely.box(500.0, 500.0, 520.0, 520.0)],
+        index=["B1"],
+    )
+
+    calc_building_solids(gdf, 0.0, em, num_processes=1)
+    assert len(seen_shapes) == 1
+    assert seen_shapes[0][0] < values.shape[0]
+    assert seen_shapes[0][1] < values.shape[1]
