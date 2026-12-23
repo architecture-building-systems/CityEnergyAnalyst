@@ -9,7 +9,7 @@ into 3D geometry with windows and roof equivalent to LOD3
 from __future__ import annotations
 import math
 import os
-import pickle
+import shutil
 import time
 from itertools import repeat
 
@@ -25,6 +25,7 @@ from OCC.Core.gp import gp_Pnt, gp_Lin, gp_Ax1, gp_Dir
 from osgeo import osr, gdal
 from py4design import urbangeom
 from scipy.spatial import Delaunay
+from shapely import STRtree, box as shapely_box
 from typing import TYPE_CHECKING, List, Tuple, Literal
 
 import cea
@@ -164,7 +165,7 @@ def _planar_quad_points(occface: TopoDS_Face) -> list[tuple[float, float, float]
 
 def create_hollowed_facade(surface_facade: TopoDS_Face,
                            window: TopoDS_Face,
-                           ) -> Tuple[List[TopoDS_Face], TopoDS_Face]:
+                           ) -> Tuple[List[TopoDS_Face], TopoDS_Face | None]:
     """
     Removes the window from the facade to create a hollowed facade, as a list of faces covering the remaining area.
 
@@ -182,8 +183,9 @@ def create_hollowed_facade(surface_facade: TopoDS_Face,
     :type window: OCCface
     :return: the hollowed facade as a mesh (list of `OCCface` triangles or trapezoids).
     :rtype: list[OCCface]
-    :return: the hollowed facade created by the window subtraction.
-    :rtype: OCCface
+    :return: the hollowed facade created by the window subtraction on the OCC fallback path,
+        or ``None`` on the analytic quad fast path.
+    :rtype: OCCface | None
     """
     outer_pts = _planar_quad_points(surface_facade)
     window_pts = _planar_quad_points(window) if outer_pts is not None else None
@@ -196,7 +198,7 @@ def create_hollowed_facade(surface_facade: TopoDS_Face,
         # if a real facade ever breaks an assumption above (e.g. a non-convex quad) instead of silently mis-areaing it.
         expected_area = calculate.face_area(surface_facade) - calculate.face_area(window)
         if abs(sum(calculate.face_area(f) for f in frame) - expected_area) < 1E-6 * max(expected_area, 1.0):
-            return frame, fetch.topo2topotype(construct.boolean_difference(surface_facade, window))
+            return frame, None
 
     b_facade_cmpd = fetch.topo2topotype(construct.boolean_difference(surface_facade, window))
     hole_facade = fetch.topo_explorer(b_facade_cmpd, "face")[0]
@@ -211,6 +213,7 @@ def calc_building_solids(buildings_df: gpd.GeoDataFrame,
                          geometry_simplification: float, 
                          elevation_map: ElevationMap, 
                          num_processes: int,
+                         subdivide_floors: bool = True,
                          ) -> Tuple[List[TopoDS_Solid], List[float]]:
     """create building solids respecting their elevation, from building GeoDataFrame and elevation map.
 
@@ -228,6 +231,10 @@ def calc_building_solids(buildings_df: gpd.GeoDataFrame,
     :type elevation_map: ElevationMap
     :param num_processes: number of processes to use for parallel computation.
     :type num_processes: int
+    :param subdivide_floors: if ``True`` (default), subdivide vertical facades along enclosed storey
+        lines for the radiation sensor mesh. Set ``False`` for shading-only context geometry
+        (surroundings) to extrude a single vertical face per footprint edge.
+    :type subdivide_floors: bool
     :return: a list of solids representing the building external shells, each made from footprint + vertical external walls + roof.
     :rtype: list[OCCsolid]
     :return: a list of elevations corresponding to each building solid, where each elevation is a float value.
@@ -239,7 +246,10 @@ def calc_building_solids(buildings_df: gpd.GeoDataFrame,
 
     height = buildings_df['height_ag'].astype(float)
     void_heights = resolve_void_height(buildings_df)
-    enclosed_floors = resolve_enclosed_floors_ag(buildings_df)
+    if subdivide_floors:
+        enclosed_floors = resolve_enclosed_floors_ag(buildings_df)
+    else:
+        enclosed_floors = np.ones(len(buildings_df), dtype=float)
 
     too_tall = void_heights >= height
     if too_tall.any():
@@ -251,10 +261,10 @@ def calc_building_solids(buildings_df: gpd.GeoDataFrame,
 
     z_levels = [calc_z_levels(v, h, n) for v, h, n in zip(void_heights, height, enclosed_floors)]
 
-    n = len(geometries)
+    elevation_maps = [elevation_map.get_elevation_map_from_geometry(geom) for geom in geometries]
     out = cea.utilities.parallel.vectorize(process_geometries, num_processes,
                                            on_complete=print_terrain_intersection_progress)(
-        geometries, repeat(elevation_map, n), z_levels)
+        geometries, elevation_maps, z_levels)
 
     solids, elevations = zip(*out)
     return list(solids), list(elevations)
@@ -264,6 +274,12 @@ def calc_building_solids(buildings_df: gpd.GeoDataFrame,
 # degenerate face that can stop the solid from closing. A void deck sitting exactly on a
 # storey line is the ordinary way to hit this, so it must be handled, not guarded against.
 Z_LEVEL_TOLERANCE_M = 1e-6
+
+# Offset outward from each surface centroid before testing whether it lies inside another solid.
+ADJACENCY_OFFSET_M = 0.1
+# Padding around each building's 3D AABB when querying nearby solids so offset test points
+# near adjacent walls are guaranteed to be included.
+ADJACENCY_QUERY_PADDING_M = 0.2
 
 
 def calc_z_levels(void_height: float, height_ag: float, enclosed_floors: float) -> list:
@@ -313,7 +329,7 @@ def process_geometries(geometry: shapely.Polygon,
 
     :param geometry: one building geometry from the buildings GeoDataFrame.
     :type geometry: shapely.Polygon
-    :param elevation_map: the elevation map for the whole site.
+    :param elevation_map: cropped elevation map covering ``geometry``.
     :type elevation_map: ElevationMap
     :param z_levels: ascending heights in metres of the faces making up the solid, from
         `calc_z_levels`. The first is the underside, the last is the roof.
@@ -323,34 +339,12 @@ def process_geometries(geometry: shapely.Polygon,
     :return: the elevation of the terrain at the footprint of the building.
     :rtype: float
     """
-    elevation_map_for_geometry = elevation_map.get_elevation_map_from_geometry(geometry)
     # burn buildings footprint into the terrain and return the location of the new face
-    face_footprint, elevation = burn_buildings(geometry, elevation_map_for_geometry, 1e-12)
+    face_footprint, elevation = burn_buildings(geometry, elevation_map, 1e-12)
     # create floors and form a solid
     building_solid = calc_solid(face_footprint, z_levels)
 
     return building_solid, elevation
-
-
-def calc_building_geometry_surroundings(name: str, 
-                                        building_solid: TopoDS_Solid, 
-                                        geometry_pickle_dir: str,
-                                        ) -> str:
-    facade_list, roof_list, footprint_list = urbangeom.identify_building_surfaces(building_solid)
-    geometry_3D_surroundings = {"name": name,
-                                "windows": [],
-                                "walls": facade_list,
-                                "roofs": roof_list,
-                                "footprint": footprint_list,
-                                "orientation_walls": [],
-                                "orientation_windows": [],
-                                "normals_windows": [],
-                                "normals_walls": [],
-                                "intersect_walls": []}
-
-    building_geometry = BuildingGeometry(**geometry_3D_surroundings)
-    building_geometry.save(os.path.join(geometry_pickle_dir, 'surroundings', str(name)))
-    return name
 
 
 def building_2d_to_3d(zone_df: gpd.GeoDataFrame, 
@@ -358,9 +352,15 @@ def building_2d_to_3d(zone_df: gpd.GeoDataFrame,
                       architecture_wwr_df: pd.DataFrame, 
                       elevation_map: ElevationMap, 
                       config: cea.config.Configuration, 
-                      geometry_pickle_dir: str
+                      rad_fragments_dir: str | None = None,
+                      building_surface_properties: pd.DataFrame | None = None,
+                      locator: cea.inputlocator.InputLocator | None = None,
+                      grid_size=None,
+                      selected_buildings: set[str] | None = None,
+                      sensor_staging_dir: str | None = None,
                       ) -> Tuple[List[str], List[str]]:
-    """reconstruct 3D building geometries with windows and store each building's 3D data into a file.
+    """Reconstruct 3D building geometries with windows, streaming Radiance fragments and
+    sensor CSVs directly per building and discarding OCC objects immediately.
 
     :param zone_df: data and 2D geometry of all analyzed building in the site, typically read from `zone.shp`.
     :type zone_df: GeoDataFrame
@@ -372,18 +372,20 @@ def building_2d_to_3d(zone_df: gpd.GeoDataFrame,
     :type elevation_map: ElevationMap
     :param config: Configuration object with the settings (general and radiation)
     :type config: cea.config.Configuration
-    :param geometry_pickle_dir: directory for saving building's 3D data.
-    :type geometry_pickle_dir: str
+    :param rad_fragments_dir: optional directory where per-building ``.rad`` fragments are streamed.
+    :type rad_fragments_dir: str | None
+    :param building_surface_properties: material lookup table indexed by building name (required
+        when ``rad_fragments_dir`` is set).
+    :type building_surface_properties: pd.DataFrame | None
+    :param locator: CEA InputLocator used when generating sensor CSVs inside geometry workers.
+    :type locator: cea.inputlocator.InputLocator | None
+    :param grid_size: sensor ``GridSize`` used when generating sensor CSVs inside geometry workers.
+    :param selected_buildings: set of zone building names that need sensor CSVs written.
+    :type selected_buildings: set[str] | None
     :return: names of analyzed buildings.
     :rtype: list[str]
     :return: names of surrounding buildings.
     :rtype: list[str]
-
-    .. note::
-
-        the function will not return any useful data, but it stores the reconstructed 
-        building geometry (including envelopes, windows, their orientation 
-        and if they are intersected with other solids) into a file that could be used in other steps.
     """
     # Config variables
     num_processes = config.get_number_of_processes()
@@ -412,11 +414,20 @@ def building_2d_to_3d(zone_df: gpd.GeoDataFrame,
         # them, which is the right assumption for context geometry.
         surroundings_building_names = surroundings_buildings_df.index.values
         surroundings_building_solid_list, _ = calc_building_solids(
-            surroundings_buildings_df, surroundings_simplification, elevation_map, num_processes)
+            surroundings_buildings_df, surroundings_simplification, elevation_map, num_processes,
+            subdivide_floors=False)
         # calculate geometry for the surroundings
         print('Generating geometry for surrounding buildings')
-        geometry_3D_surroundings = [calc_building_geometry_surroundings(x, y, geometry_pickle_dir) for x, y in
-                                    zip(surroundings_building_names, surroundings_building_solid_list)]
+        if rad_fragments_dir is not None:
+            from cea.resources.radiation.radiance import write_surrounding_building_rad
+
+            os.makedirs(rad_fragments_dir, exist_ok=True)
+            surroundings_rad_path = os.path.join(rad_fragments_dir, 'surroundings.rad')
+            with open(surroundings_rad_path, 'w', newline='\n') as frag_file:
+                for name, solid in zip(surroundings_building_names, surroundings_building_solid_list):
+                    walls, roofs, _ = urbangeom.identify_building_surfaces(solid)
+                    write_surrounding_building_rad(frag_file, name, walls, roofs)
+        geometry_3D_surroundings = [str(name) for name in surroundings_building_names]
     else:
         surroundings_building_solid_list = []
         geometry_3D_surroundings = []
@@ -429,17 +440,59 @@ def building_2d_to_3d(zone_df: gpd.GeoDataFrame,
                                                                           on_complete=print_progress)
 
     if not neglect_adjacent_buildings:
-        all_building_solid_list = np.append(zone_building_solid_list, surroundings_building_solid_list)
+        nearby_solids_per_zone = _find_nearby_solids_per_zone(
+            zone_building_solid_list, surroundings_building_solid_list
+        )
     else:
-        all_building_solid_list = []
-    # TODO: maybe move calc_building_solid into this function and avoid using archiecture_wwr_df, because it's already merged into zone_buildings_df.
+        nearby_solids_per_zone = [[] for _ in range(n)]
+        surroundings_building_solid_list = []
+
+    if architecture_wwr_df.index.has_duplicates:
+        duplicates = architecture_wwr_df.index[architecture_wwr_df.index.duplicated()].unique().tolist()
+        raise ValueError(f"Duplicate building names found in architecture lookup: {duplicates}")
+
+    wwr_tuples = [
+        (float(row.wwr_west), float(row.wwr_east), float(row.wwr_north), float(row.wwr_south))
+        for row in architecture_wwr_df.loc[
+            zone_building_names, ['wwr_west', 'wwr_east', 'wwr_north', 'wwr_south']
+        ].itertuples(index=False)
+    ]
+
+    if rad_fragments_dir is not None:
+        if building_surface_properties is None:
+            raise ValueError("building_surface_properties is required when rad_fragments_dir is provided.")
+        if building_surface_properties.index.has_duplicates:
+            duplicates = building_surface_properties.index[
+                building_surface_properties.index.duplicated()
+            ].unique().tolist()
+            raise ValueError(f"Duplicate building names found in material properties lookup: {duplicates}")
+        os.makedirs(rad_fragments_dir, exist_ok=True)
+        rad_fragment_paths = [os.path.join(rad_fragments_dir, f'zone_{i}.rad') for i in range(n)]
+        material_dicts = building_surface_properties.loc[
+            zone_building_names, ['type_win', 'type_wall', 'type_roof']
+        ].to_dict('records')
+    else:
+        rad_fragment_paths = [None] * n
+        material_dicts = [None] * n
+
+    if selected_buildings is not None and (locator is not None or sensor_staging_dir is not None) and grid_size is not None:
+        if sensor_staging_dir is not None:
+            os.makedirs(sensor_staging_dir, exist_ok=True)
+        generate_sensors_flags = [name in selected_buildings for name in zone_building_names]
+    else:
+        generate_sensors_flags = [False] * n
+
     geometry_3D_zone = calc_zone_geometry_multiprocessing(zone_building_names,
                                                           zone_building_solid_list,
-                                                          repeat(all_building_solid_list, n),
-                                                          repeat(architecture_wwr_df, n),
-                                                          repeat(geometry_pickle_dir, n),
-                                                          repeat(neglect_adjacent_buildings, n),
-                                                          zone_elevations)
+                                                          nearby_solids_per_zone,
+                                                          wwr_tuples,
+                                                          zone_elevations,
+                                                          rad_fragment_paths,
+                                                          material_dicts,
+                                                          repeat(locator, n),
+                                                          repeat(grid_size, n),
+                                                          generate_sensors_flags,
+                                                          repeat(sensor_staging_dir, n))
 
     return geometry_3D_zone, geometry_3D_surroundings
 
@@ -452,15 +505,27 @@ def print_terrain_intersection_progress(i, n, _, __):
     print("Creating geometry for building {i} completed out of {n}".format(i=i + 1, n=n))
 
 
-def are_buildings_close_to_eachother(x_1, y_1, solid2, dist=100):
-    box2 = calculate.get_bounding_box(solid2)
-    x_2 = box2[0]
-    y_2 = box2[1]
-    delta = math.sqrt((y_2 - y_1) ** 2 + (x_2 - x_1) ** 2)
-    if delta <= dist:
-        return True
-    else:
-        return False
+def _find_nearby_solids_per_zone(
+    zone_solids: List[TopoDS_Solid],
+    surroundings_solids: List[TopoDS_Solid],
+    padding: float = ADJACENCY_QUERY_PADDING_M,
+) -> List[List[Tuple[TopoDS_Solid, Tuple[float, float, float, float, float, float]]]]:
+    """Precompute 3D AABBs once and return only solids overlapping each zone building's padded AABB."""
+    all_solids = list(zone_solids) + list(surroundings_solids)
+    all_boxes = [calculate.get_bounding_box(solid) for solid in all_solids]
+    tree = STRtree([shapely_box(b[0], b[1], b[3], b[4]) for b in all_boxes])
+
+    nearby_per_zone = []
+    for i in range(len(zone_solids)):
+        xmin, ymin, zmin, xmax, ymax, zmax = all_boxes[i]
+        candidates = tree.query(shapely_box(xmin - padding, ymin - padding, xmax + padding, ymax + padding))
+        nearby = [
+            (all_solids[int(j)], all_boxes[int(j)])
+            for j in candidates
+            if all_boxes[int(j)][2] <= zmax + padding and all_boxes[int(j)][5] >= zmin - padding
+        ]
+        nearby_per_zone.append(nearby)
+    return nearby_per_zone
 
 
 class BuildingGeometry(object):
@@ -478,39 +543,21 @@ class BuildingGeometry(object):
             value = kwargs.get(key)
             setattr(self, key, value)
 
-    def __getstate__(self):
-        return [getattr(self, k, None) for k in self.__slots__]
 
-    def __setstate__(self, data):
-        for k, v in zip(self.__slots__, data):
-            setattr(self, k, v)
-
-    @classmethod
-    def load(cls, pickle_location):
-        with open(pickle_location, 'rb') as fp:
-            values = pickle.load(fp)
-            obj = cls()
-            obj.__setstate__(values)
-        return obj
-
-    def save(self, pickle_location):
-        dir_name = os.path.dirname(pickle_location)
-        os.makedirs(dir_name, exist_ok=True)
-
-        with open(pickle_location, 'wb') as f:
-            pickle.dump(self.__getstate__(), f)
-        return pickle_location
-
-
-def calc_building_geometry_zone(name: str, 
-                                building_solid: TopoDS_Solid, 
-                                all_building_solid_list: List[TopoDS_Solid], 
-                                architecture_wwr_df: gpd.GeoDataFrame,
-                                geometry_pickle_dir: str, 
-                                neglect_adjacent_buildings: bool, 
+def calc_building_geometry_zone(name: str,
+                                building_solid: TopoDS_Solid,
+                                nearby_solids: List[Tuple[TopoDS_Solid, Tuple[float, float, float, float, float, float]]],
+                                wwr_by_orientation: Tuple[float, float, float, float],
                                 elevation: float,
+                                rad_fragment_path: str | None = None,
+                                building_materials: dict[str, str] | None = None,
+                                locator: cea.inputlocator.InputLocator | None = None,
+                                grid_size=None,
+                                generate_sensors: bool = False,
+                                sensor_staging_dir: str | None = None,
                                 ) -> str:
-    """_summary_
+    """Reconstruct one zone building's 3D surfaces, optionally write its sensor CSV and stream
+    its Radiance polygons to ``rad_fragment_path``, and discard the OCC objects on return.
 
     :param name: name of building.
     :type name: str
@@ -518,24 +565,25 @@ def calc_building_geometry_zone(name: str,
         a closed geometry representing the building external shells, 
         made from footprint + vertical external walls + roof (without windows).
     :type building_solid: OCCsolid
-    :param all_building_solid_list: a list of all_building_solid_list, or an empty list if `neglect_adjacent_buildings == True`.
-    :type all_building_solid_list: list[OCCsolid]
-    :param architecture_wwr_df: a dataframe read from `locator.get_building_architecture` containing envelope info.
-    :type architecture_wwr_df: DataFrame
-    :param geometry_pickle_dir: folder path to save the created `BuildingGeometry` object.
-    :type geometry_pickle_dir: str
-    :param neglect_adjacent_buildings: True if no adjacency of other buildings is considered.
-    :type neglect_adjacent_buildings: bool
+    :param nearby_solids: ``(solid, bbox)`` pairs for solids overlapping this building's padded
+        3D AABB, or an empty list if adjacent buildings are neglected.
+    :type nearby_solids: list[tuple[OCCsolid, tuple[float, float, float, float, float, float]]]
+    :param wwr_by_orientation: ``(wwr_west, wwr_east, wwr_north, wwr_south)`` window-to-wall ratios.
+    :type wwr_by_orientation: tuple[float, float, float, float]
     :param elevation: elevation of building footprint's middle point.
     :type elevation: float
+    :param rad_fragment_path: optional path to stream this building's Radiance polygons into.
+    :type rad_fragment_path: str | None
+    :param building_materials: material code dict (``type_win``, ``type_wall``, ``type_roof``)
+        required when ``rad_fragment_path`` is provided.
+    :type building_materials: dict[str, str] | None
+    :param locator: CEA InputLocator required when ``generate_sensors`` is True.
+    :type locator: cea.inputlocator.InputLocator | None
+    :param grid_size: sensor ``GridSize`` required when ``generate_sensors`` is True.
+    :param generate_sensors: if True, write ``{name}_geometry.csv`` directly before returning.
+    :type generate_sensors: bool
     :return: name of building.
     :rtype: str
-
-    .. note::
-
-        the function will not return any useful data, but it stores the reconstructed 
-        building geometry (including envelopes, windows, their orientation 
-        and if they are intersected with other solids) into a file that could be used in other steps.
     """
     # now get all surfaces and create windows only if the buildings are in the area of study
     window_list = []
@@ -546,32 +594,17 @@ def calc_building_geometry_zone(name: str,
     normals_win = []
     intersect_wall = []
 
-    # check if buildings are close together and it merits to check the intersection
-    # close together is defined as:
-    # if two building bounding boxes' southwest corner are smaller than 100m on their xy-plane projection (ignoring z-axis).
-    # TODO: maybe also check if one building's top roof is within another building's volume when two buildings are stacked.
-    potentially_intersecting_solids = []
-    if not neglect_adjacent_buildings:
-        box = calculate.get_bounding_box(building_solid)
-        x, y = box[0], box[1]
-        for solid in all_building_solid_list:
-            if are_buildings_close_to_eachother(x, y, solid):
-                potentially_intersecting_solids.append(solid)
-
     # identify building surfaces according to angle:
     face_list = fetch.faces_frm_solid(building_solid)
     facade_list_north, facade_list_west, \
     facade_list_east, facade_list_south, roof_list, footprint_list = identify_surfaces_type(face_list)
 
     # get window properties
-    wwr_west = float(architecture_wwr_df.loc[name, "wwr_west"])
-    wwr_east = float(architecture_wwr_df.loc[name, "wwr_east"])
-    wwr_north = float(architecture_wwr_df.loc[name, "wwr_north"])
-    wwr_south = float(architecture_wwr_df.loc[name, "wwr_south"])
+    wwr_west, wwr_east, wwr_north, wwr_south = wwr_by_orientation
 
     def process_facade(facade_list, wwr, orientation_label):
         window, wall, normals_window, normals_wall, wall_intersects = calc_windows_walls(
-            facade_list, wwr, potentially_intersecting_solids)
+            facade_list, wwr, nearby_solids)
         if len(window) != 0:
             window_list.extend(window)
             orientation_win.extend([orientation_label] * len(window))
@@ -588,10 +621,10 @@ def calc_building_geometry_zone(name: str,
 
     intersect_windows = [0] * len(window_list)
 
-    _, _, _, normals_roof, intersect_roof = calc_windows_walls(roof_list, 0.0, potentially_intersecting_solids)
+    _, _, _, normals_roof, intersect_roof = calc_windows_walls(roof_list, 0.0, nearby_solids)
     orientation_roofs = ["top"] * len(roof_list)
 
-    _, _, _, normals_footprint, intersect_footprint = calc_windows_walls(footprint_list, 0.0, potentially_intersecting_solids)
+    _, _, _, normals_footprint, intersect_footprint = calc_windows_walls(footprint_list, 0.0, nearby_solids)
     orientation_footprint = ["bottom"] * len(footprint_list)
 
     geometry_3D_zone = {"name": name, "footprint": footprint_list,
@@ -603,7 +636,19 @@ def calc_building_geometry_zone(name: str,
     # see class BuildingGeometry for the difference between footprint and undersides.
 
     building_geometry = BuildingGeometry(**geometry_3D_zone, terrain_elevation=elevation)
-    building_geometry.save(os.path.join(geometry_pickle_dir, 'zone', str(name)))
+    if generate_sensors:
+        if (locator is None and sensor_staging_dir is None) or grid_size is None:
+            raise ValueError("locator (or sensor_staging_dir) and grid_size are required when generate_sensors is True.")
+        from cea.resources.radiation.daysim import write_building_sensors
+
+        write_building_sensors(name, building_geometry, locator, grid_size, sensor_staging_dir=sensor_staging_dir)
+    if rad_fragment_path is not None:
+        if building_materials is None:
+            raise ValueError("building_materials is required when rad_fragment_path is provided.")
+        from cea.resources.radiation.radiance import write_zone_building_rad
+
+        with open(rad_fragment_path, 'w', newline='\n') as frag_file:
+            write_zone_building_rad(frag_file, building_geometry, building_materials)
     return name
 
 
@@ -679,25 +724,11 @@ def calc_solid(face_footprint: TopoDS_Face,
     :rtype: OCCsolid
     """
     # create faces for every level and extrude the solid
-
-    def cal_face_list(dist2mve):
-        """
-        This function moves the face_footprint up to the given height.
-
-        :param dist2mve: height in metres to offset the face to.
-        :type dist2mve: float
-        :return: vertically offset face at the given height
-        :rtype: OCCface
-        """
-        # get midpt of face
-        orig_pt = calculate.face_midpt(face_footprint)
-        # move the pt to the level
-        dest_pt = modify.move_pt(orig_pt, (0, 0, 1), dist2mve)
-        moved_face = modify.move(orig_pt, dest_pt, face_footprint)
-
-        return moved_face
-
-    moved_face_list = np.vectorize(cal_face_list)(z_levels)
+    orig_pt = calculate.face_midpt(face_footprint)
+    moved_face_list = [
+        modify.move(orig_pt, modify.move_pt(orig_pt, (0, 0, 1), dist2mve), face_footprint)
+        for dist2mve in z_levels
+    ]
     # make checks to satisfy a closed geometry also called a shell
 
     vertical_shell = construct.make_loft(moved_face_list)
@@ -716,31 +747,26 @@ def calc_solid(face_footprint: TopoDS_Face,
     return bldg_solid
 
 
-class Points(object):
-    def __init__(self, point_to_evaluate):
-        self.point_to_evaluate = point_to_evaluate
-
-
-def calc_windows_walls(facade_list: List[TopoDS_Face], 
-                       wwr: float, 
-                       potentially_intersecting_solids: List[TopoDS_Solid],
-                       ) -> Tuple[List[TopoDS_Face], 
-                                  List[TopoDS_Face], 
-                                  List[Tuple[float, float, float]], 
-                                  List[Tuple[float, float, float]], 
+def calc_windows_walls(facade_list: List[TopoDS_Face],
+                       wwr: float,
+                       potentially_intersecting_solids: List[Tuple[TopoDS_Solid, Tuple[float, float, float, float, float, float]]],
+                       ) -> Tuple[List[TopoDS_Face],
+                                  List[TopoDS_Face],
+                                  List[Tuple[float, float, float]],
+                                  List[Tuple[float, float, float]],
                                   List[Literal[0, 1]]]:
     """
-    Classify each façade face as window or wall, generate any required geometry 
+    Classify each façade face as window or wall, generate any required geometry
     (triangulated wall panels, punched windows), and return normals plus an intersection flag.
 
     :param facade_list: a list of vertical faces representing the facades of a building.
     :type facade_list: list[OCCface]
     :param wwr: window to wall ratio, ranges from 0 to 1.
     :type wwr: float
-    :param potentially_intersecting_solids: 
-        all buildings from the site that might intersect with the currently analysed building facade. 
-        It could be an empty list, but if it's not, it will contain the building itself as well.
-    :type potentially_intersecting_solids: list[OCCsolid]
+    :param potentially_intersecting_solids:
+        ``(solid, bbox)`` pairs for buildings that might intersect with the currently analysed
+        building facade. May be empty; when non-empty it may contain the building itself.
+    :type potentially_intersecting_solids: list[tuple[OCCsolid, tuple[float, float, float, float, float, float]]]
     :raises ValueError: if wwr is not `float` or cannot be turned into `float`, raise ValueError.
     :return: windows on the facade surfaces.
     :rtype: list[OCCface]
@@ -748,7 +774,7 @@ def calc_windows_walls(facade_list: List[TopoDS_Face],
     :rtype: list[OCCface]
     :return: window surface normal vectors.
     :rtype: list[tuple[float, float, float]]
-    :return: unit normals for every element in the previous *wall_list* 
+    :return: unit normals for every element in the previous *wall_list*
     (duplicates exist because walls may be triangulated).
     :rtype: list[tuple[float, float, float]]
     :return: `1` if the original surface intersects with any other solid, or `0` otherwise.
@@ -759,7 +785,6 @@ def calc_windows_walls(facade_list: List[TopoDS_Face],
     normals_win = []
     normals_wall = []
     wall_intersects = []
-    number_intersecting_solids = len(potentially_intersecting_solids)
     for surface_facade in facade_list:
         # get coordinates of surface
         ref_pypt = calculate.face_midpt(surface_facade)
@@ -767,14 +792,15 @@ def calc_windows_walls(facade_list: List[TopoDS_Face],
 
         # evaluate if the surface intersects any other solid (important to erase non-active surfaces in the building
         # simulation model)
-        data_point = Points(modify.move_pt(ref_pypt, standard_normal, 0.1))
+        pt = modify.move_pt(ref_pypt, standard_normal, ADJACENCY_OFFSET_M)
+        px, py, pz = pt
 
-        if number_intersecting_solids:
-            # flag weather it intersects a surrounding geometry
-            intersects = np.vectorize(calc_intersection_face_solid)(potentially_intersecting_solids, data_point)
-            intersects = sum(intersects)
-        else:
-            intersects = 0
+        intersects = 0
+        for solid, (xmin, ymin, zmin, xmax, ymax, zmax) in potentially_intersecting_solids:
+            if xmin <= px <= xmax and ymin <= py <= ymax and zmin <= pz <= zmax:
+                if calc_intersection_face_solid(solid, pt):
+                    intersects = 1
+                    break
 
         if intersects > 0:  # the face intersects so it is a partition wall, and no window is created
             wall_list.append(surface_facade)
@@ -809,14 +835,10 @@ def calc_windows_walls(facade_list: List[TopoDS_Face],
     return window_list, wall_list, normals_win, normals_wall, wall_intersects
 
 
-def calc_intersection_face_solid(potentially_intersecting_solid, point):
+def calc_intersection_face_solid(potentially_intersecting_solid: TopoDS_Solid,
+                                 point: Tuple[float, float, float]) -> bool:
     with cea.utilities.devnull():
-        point_in_solid = calculate.point_in_solid(point.point_to_evaluate, potentially_intersecting_solid)
-    if point_in_solid:
-        intersects = 1
-    else:
-        intersects = 0
-    return intersects
+        return bool(calculate.point_in_solid(point, potentially_intersecting_solid))
 
 
 class ElevationMap(object):
@@ -1026,37 +1048,46 @@ def check_terrain_bounds(zone_df, surroundings_df, trees_df, terrain_raster):
                          'Bounds of terrain must be larger than the total bounds of the scene.')
 
 
-def tree_geometry_generator(tree_df, terrain_raster, num_processes: int = 1):
+def tree_geometry_generator(tree_df, terrain_raster, num_processes: int = 1,
+                            elevation_map: ElevationMap | None = None):
     terrian_projection = terrain_raster.GetProjection()
     proj4_str = osr.SpatialReference(wkt=terrian_projection).ExportToProj4()
     tree_df = tree_df.to_crs(proj4_str)
 
-    elevation_map = ElevationMap.read_raster(terrain_raster)
+    if elevation_map is None:
+        elevation_map = ElevationMap.read_raster(terrain_raster)
 
     # a tree of no height is nothing to cast a shadow, and a zero-height loft cannot close into a solid
     tree_df = tree_df[tree_df['height_tc'] > Z_LEVEL_TOLERANCE_M]
 
-    n = len(tree_df)
+    tree_elevation_maps = [elevation_map.get_elevation_map_from_geometry(geom) for geom in tree_df['geometry']]
     out = cea.utilities.parallel.vectorize(process_geometries, num_processes)(
-        tree_df['geometry'], repeat(elevation_map, n), [[0, z] for z in tree_df['height_tc']])
+        tree_df['geometry'], tree_elevation_maps, [[0, z] for z in tree_df['height_tc']])
     surfaces = [fetch.faces_frm_solid(solid) for (solid, _) in out]
 
     return surfaces
 
 
-def geometry_main(config: cea.config.Configuration, 
-                  zone_df: gpd.GeoDataFrame, 
-                  surroundings_df: gpd.GeoDataFrame, 
-                  trees_df: gpd.GeoDataFrame, 
-                  terrain_raster: gdal.Dataset, 
-                  architecture_wwr_df: pd.DataFrame, 
-                  geometry_pickle_dir: str,
-                  ) -> Tuple[np.ndarray, 
-                             List[str], 
-                             List[str], 
+def geometry_main(config: cea.config.Configuration,
+                  zone_df: gpd.GeoDataFrame,
+                  surroundings_df: gpd.GeoDataFrame,
+                  trees_df: gpd.GeoDataFrame,
+                  terrain_raster: gdal.Dataset,
+                  architecture_wwr_df: pd.DataFrame,
+                  rad_geometry_path: str | None = None,
+                  rad_fragments_dir: str | None = None,
+                  building_surface_properties: pd.DataFrame | None = None,
+                  locator: cea.inputlocator.InputLocator | None = None,
+                  grid_size=None,
+                  selected_buildings: set[str] | None = None,
+                  generate_terrain_tin: bool = True,
+                  sensor_staging_dir: str | None = None,
+                  ) -> Tuple[np.ndarray | None,
+                             List[str],
+                             List[str],
                              List[List[TopoDS_Face]]]:
-    """reads the input data of a scenario, generates and stores 3D data of each building, 
-    and generate 3D geometry of the terrain.
+    """Read scenario inputs, generate 3D geometry of buildings and terrain, and stream Radiance
+    polygons and sensor CSVs directly per building while discarding OCC objects immediately.
 
     :param config: Configuration object with the settings (general and radiation)
     :type config: cea.config.Configuration
@@ -1070,10 +1101,21 @@ def geometry_main(config: cea.config.Configuration,
     :type terrain_raster: gdal.Dataset
     :param architecture_wwr_df: detailed envelope information of each building.
     :type architecture_wwr_df: pd.DataFrame
-    :param geometry_pickle_dir: directory where building 3D geometry data is stored.
-    :type geometry_pickle_dir: str
-    :return: triangles of the terrain mesh, see `ElevationMap.generate_tin`.
-    :rtype: np.ndarray
+    :param rad_geometry_path: optional destination ``.rad`` path for streaming Radiance geometry.
+    :type rad_geometry_path: str | None
+    :param rad_fragments_dir: optional scratch directory for per-building ``.rad`` fragments (deleted after assembly).
+    :type rad_fragments_dir: str | None
+    :param building_surface_properties: material lookup table indexed by building name.
+    :type building_surface_properties: pd.DataFrame | None
+    :param locator: CEA InputLocator used when writing sensor CSVs inside geometry workers.
+    :type locator: cea.inputlocator.InputLocator | None
+    :param grid_size: sensor ``GridSize`` used when writing sensor CSVs inside geometry workers.
+    :param selected_buildings: set of zone building names that need sensor CSVs written.
+    :type selected_buildings: set[str] | None
+    :param generate_terrain_tin: if ``False``, skip generating the terrain triangle mesh.
+    :type generate_terrain_tin: bool
+    :return: triangles of the terrain mesh (or ``None`` if streamed or skipped), see `ElevationMap.generate_tin`.
+    :rtype: np.ndarray | None
     :return: names of analyzed buildings within the scenario.
     :rtype: list[str]
     :return: names of surrounding buildings within the scenario.
@@ -1094,18 +1136,58 @@ def geometry_main(config: cea.config.Configuration,
     # Create a triangulated irregular network of terrain from raster
     print("Reading terrain geometry")
     elevation_map = ElevationMap.read_raster(terrain_raster)
-    terrain_tin = elevation_map.generate_tin()
+    terrain_tin = elevation_map.generate_tin() if generate_terrain_tin else None
 
-    # transform buildings 2D to 3D and add windows
-    print("Creating 3D building surfaces")
-    os.makedirs(geometry_pickle_dir, exist_ok=True)
-    geometry_3D_zone, geometry_3D_surroundings = building_2d_to_3d(zone_df, surroundings_df, architecture_wwr_df,
-                                                                   elevation_map, config, geometry_pickle_dir)
+    if rad_geometry_path is not None:
+        from cea.resources.radiation.radiance import write_terrain_rad
+
+        if rad_fragments_dir is None:
+            rad_fragments_dir = os.path.join(os.path.dirname(rad_geometry_path), "rad_fragments")
+        os.makedirs(rad_fragments_dir, exist_ok=True)
+        # Write terrain first and release the TIN array before constructing building solids
+        with open(rad_geometry_path, "w", newline="\n") as rad_file:
+            if terrain_tin is not None:
+                write_terrain_rad(rad_file, terrain_tin)
+        terrain_tin = None
+        try:
+            print("Creating 3D building surfaces")
+            geometry_3D_zone, geometry_3D_surroundings = building_2d_to_3d(
+                zone_df, surroundings_df, architecture_wwr_df, elevation_map, config,
+                rad_fragments_dir=rad_fragments_dir,
+                building_surface_properties=building_surface_properties,
+                locator=locator,
+                grid_size=grid_size,
+                selected_buildings=selected_buildings,
+                sensor_staging_dir=sensor_staging_dir,
+            )
+            fragment_paths = [os.path.join(rad_fragments_dir, f"zone_{i}.rad") for i in range(len(geometry_3D_zone))]
+            surroundings_frag = os.path.join(rad_fragments_dir, "surroundings.rad")
+            if os.path.exists(surroundings_frag):
+                fragment_paths.append(surroundings_frag)
+            with open(rad_geometry_path, "ab") as rad_file:
+                for frag_path in fragment_paths:
+                    with open(frag_path, "rb") as frag_file:
+                        shutil.copyfileobj(frag_file, rad_file, length=1024 * 1024)
+        finally:
+            if os.path.exists(rad_fragments_dir):
+                shutil.rmtree(rad_fragments_dir)
+    else:
+        # transform buildings 2D to 3D and add windows
+        print("Creating 3D building surfaces")
+        geometry_3D_zone, geometry_3D_surroundings = building_2d_to_3d(
+            zone_df, surroundings_df, architecture_wwr_df, elevation_map, config,
+            locator=locator,
+            grid_size=grid_size,
+            selected_buildings=selected_buildings,
+            sensor_staging_dir=sensor_staging_dir,
+        )
 
     tree_surfaces = []
     if len(trees_df.geometry) > 0:
         print("Creating tree surfaces")
-        tree_surfaces = tree_geometry_generator(trees_df, terrain_raster, config.get_number_of_processes())
+        tree_surfaces = tree_geometry_generator(
+            trees_df, terrain_raster, config.get_number_of_processes(), elevation_map=elevation_map
+        )
 
     return terrain_tin, geometry_3D_zone, geometry_3D_surroundings, tree_surfaces
 

@@ -97,7 +97,8 @@ def buildings_to_simulate(settings, zone_building_names) -> list[str]:
     "succeeding" having simulated nothing and letting demand fail later on the missing
     radiation files.
     """
-    names = [name for name in settings.buildings if name in zone_building_names]
+    zone_set = set(zone_building_names)
+    names = list(dict.fromkeys(name for name in settings.buildings if name in zone_set))
     if not names:
         raise cea.ConfigError(
             f"No buildings to simulate: nothing selected in `{settings.name}:buildings` "
@@ -107,7 +108,9 @@ def buildings_to_simulate(settings, zone_building_names) -> list[str]:
     return names
 
 
-def run_daysim_simulation(cea_daysim: CEADaySim, zone_building_names, locator, settings, geometry_pickle_dir, num_processes):
+def run_daysim_simulation(cea_daysim: CEADaySim, zone_building_names, locator, settings, num_processes=1,
+                          sensor_staging_dir: str | None = None,
+                          selected_buildings: list[str] | None = None):
     """Run DAYSIM radiation for the selected buildings (`buildings_to_simulate`), in
     chunks of `settings.n_buildings_in_chunk`, and write each building's radiation CSV."""
     weather_path = locator.get_weather_file()
@@ -115,7 +118,10 @@ def run_daysim_simulation(cea_daysim: CEADaySim, zone_building_names, locator, s
     weatherfile = epwreader.epw_reader(weather_path)
     max_global = weatherfile['glohorrad_Whm2'].max()
 
-    list_of_building_names = buildings_to_simulate(settings, zone_building_names)
+    if selected_buildings is None:
+        list_of_building_names = buildings_to_simulate(settings, zone_building_names)
+    else:
+        list_of_building_names = list(dict.fromkeys(selected_buildings))
     # get chunks of buildings to iterate
     chunks = [list_of_building_names[i:i + settings.n_buildings_in_chunk] for i in
               range(0, len(list_of_building_names),
@@ -128,14 +134,12 @@ def run_daysim_simulation(cea_daysim: CEADaySim, zone_building_names, locator, s
                            "rad_lw": settings.rad_lw, "rad_dj": settings.rad_dj,
                            "rad_ds": settings.rad_ds, "rad_dr": settings.rad_dr, "rad_dp": settings.rad_dp}
 
-    grid_size = GridSize(walls=settings.walls_grid, roof=settings.roof_grid)
-
     num_chunks = len(chunks)
 
     if num_chunks == 1:
         daysim.isolation_daysim(
-            0, cea_daysim, chunks[0], locator, radiance_parameters, write_sensor_data, grid_size,
-            max_global, weatherfile, geometry_pickle_dir)
+            0, cea_daysim, chunks[0], locator, radiance_parameters, write_sensor_data,
+            max_global, weatherfile, sensor_staging_dir=sensor_staging_dir)
     else:
         vectorize(daysim.isolation_daysim, num_processes)(
             range(0, num_chunks),
@@ -144,10 +148,9 @@ def run_daysim_simulation(cea_daysim: CEADaySim, zone_building_names, locator, s
             repeat(locator, num_chunks),
             repeat(radiance_parameters, num_chunks),
             repeat(write_sensor_data, num_chunks),
-            repeat(grid_size, num_chunks),
             repeat(max_global, num_chunks),
             repeat(weatherfile, num_chunks),
-            repeat(geometry_pickle_dir, num_chunks)
+            repeat(sensor_staging_dir, num_chunks)
         )
 
 
@@ -191,6 +194,8 @@ def main(config: cea.config.Configuration):
 
     verify_input_geometry_zone(zone_df)
     verify_input_geometry_surroundings(surroundings_df)
+    buildings_to_run = buildings_to_simulate(config.radiation, zone_df["name"].tolist())
+    selected_buildings = set(buildings_to_run)
 
     if os.path.exists(trees_path):
         print(f"trees: {trees_path}")
@@ -206,34 +211,39 @@ def main(config: cea.config.Configuration):
     locator.ensure_parent_folder_exists(locator.get_radiation_materials())
     building_surface_properties.to_csv(locator.get_radiation_materials())
 
-    geometry_staging_location = os.path.join(locator.get_solar_radiation_folder(), "radiance_geometry_pickle")
-
-    print("Creating 3D geometry and surfaces")
-    print(f"Saving geometry pickle files in: {geometry_staging_location}")
-    # create geometrical faces of terrain and buildings
-    terrain_raster = gdal.Open(locator.get_terrain())
-    architecture_wwr_df = gpd.GeoDataFrame.from_file(locator.get_building_architecture()).set_index('name')
-
-    (geometry_terrain,
-     zone_building_names,
-     surroundings_building_names,
-     tree_surfaces) = geometry_generator.geometry_main(config,
-                                                       zone_df,
-                                                       surroundings_df,
-                                                       trees_df,
-                                                       terrain_raster,
-                                                       architecture_wwr_df,
-                                                       geometry_staging_location)
-
     daysim_staging_location = os.path.join(locator.get_temporary_folder(), 'cea_radiation')
     cea_daysim = CEADaySim(daysim_staging_location, daysim_bin_path)
+    rad_fragments_dir = os.path.join(daysim_staging_location, 'rad_fragments')
+    sensor_staging_dir = os.path.join(daysim_staging_location, 'sensor_metadata')
 
     # create radiance input files
     print("Creating radiance material file")
     cea_daysim.create_radiance_material(building_surface_properties)
-    print("Creating radiance geometry file")
-    cea_daysim.create_radiance_geometry(geometry_terrain, building_surface_properties, zone_building_names,
-                                        surroundings_building_names, geometry_staging_location)
+
+    print("Creating 3D geometry, radiance geometry file, and sensors")
+    # create geometrical faces of terrain and buildings, streaming polygons and sensor CSVs per building
+    terrain_raster = gdal.Open(locator.get_terrain())
+    architecture_wwr_df = pd.read_csv(locator.get_building_architecture()).set_index('name')
+    grid_size = GridSize(walls=config.radiation.walls_grid, roof=config.radiation.roof_grid)
+
+    (_,
+     zone_building_names,
+     _,
+     tree_surfaces) = geometry_generator.geometry_main(
+        config,
+        zone_df,
+        surroundings_df,
+        trees_df,
+        terrain_raster,
+        architecture_wwr_df,
+        rad_geometry_path=cea_daysim.rad_geometry_path,
+        rad_fragments_dir=rad_fragments_dir,
+        building_surface_properties=building_surface_properties,
+        locator=locator,
+        grid_size=grid_size,
+        selected_buildings=selected_buildings,
+        sensor_staging_dir=sensor_staging_dir,
+    )
 
     if len(tree_surfaces) > 0:
         print("Creating radiance shading file")
@@ -248,8 +258,10 @@ def main(config: cea.config.Configuration):
     cea_daysim.execute_radfiles2daysim()
 
     time1 = time.time()
-    run_daysim_simulation(cea_daysim, zone_building_names, locator, config.radiation, geometry_staging_location,
-                          num_processes=config.get_number_of_processes())
+    run_daysim_simulation(cea_daysim, zone_building_names, locator, config.radiation,
+                          num_processes=config.get_number_of_processes(),
+                          sensor_staging_dir=sensor_staging_dir,
+                          selected_buildings=buildings_to_run)
 
     # Remove staging location after everything is successful
     shutil.rmtree(daysim_staging_location)
