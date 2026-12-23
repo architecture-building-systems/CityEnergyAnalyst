@@ -139,18 +139,14 @@ class TestDatabase(unittest.TestCase):
             for supply_file in supply_files:
                 supply_path = os.path.join(region_dir, "ASSEMBLIES", "SUPPLY", supply_file)
                 df = pd.read_csv(supply_path)
+                self.assertIn("primary_components", df.columns, f"{region} {supply_file}")
                 for _, row in df.iterrows():
                     for col in component_cols:
                         if col not in df.columns or pd.isna(row[col]):
                             continue
-                        # Final energy looks up the primary cell as a single code, so don't split it
-                        value = str(row[col])
-                        codes = [value] if col == "primary_components" else value.split(",")
-                        for code in codes:
-                            code = code.strip()
-                            if not code or code == "-":
-                                continue
-                            if code not in conversion_codes:
-                                missing.append((supply_file, row.get("code"), col, code))
+                        # Final energy looks up each cell unmodified as a single code
+                        code = str(row[col])
+                        if code != "-" and code not in conversion_codes:
+                            missing.append((supply_file, row.get("code"), col, code))
 
             self.assertEqual(missing, [], f"Missing conversion components in {region}: {missing}")

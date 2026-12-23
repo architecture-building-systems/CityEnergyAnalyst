@@ -118,7 +118,7 @@ Chiller+Tower,SUPPLY_COOLING_AS1,2.7,710,20,GRID
 
 **HAS CAPEX/LT_yr columns!**
 
-**Used in**: `cea/analysis/costs/system_costs.py`, `cea/analysis/lca/operation.py`
+**Used in**: `cea/analysis/final_energy/calculation.py`, `cea/analysis/costs/main.py`
 **Purpose**: Determine costs and emissions
 
 ### System Component Breakdown

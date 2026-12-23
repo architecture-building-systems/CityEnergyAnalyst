@@ -16,11 +16,3 @@ cea.analysis.costs.equations module
    :members:
    :undoc-members:
    :show-inheritance:
-
-cea.analysis.costs.system\_costs module
----------------------------------------
-
-.. automodule:: cea.analysis.costs.system_costs
-   :members:
-   :undoc-members:
-   :show-inheritance:

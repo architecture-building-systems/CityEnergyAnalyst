@@ -5,7 +5,7 @@ Shared what-if I/O (`configuration.yml`, `final_energy_buildings.csv`, constant 
 ## Entry Points & Legacy Files
 
 - Active pipeline: `main.py::calculate_costs_for_whatif(whatif_name, locator)` and `main.py::main(config)`, plus `equations.py::calc_capex_annualized(InvC, IR_%, LT_yr)`.
-- **Ignore legacy modules**: `supply_costs.py`, `solar_costs.py`, `system_costs.py`, and `format_simplified.py` are deprecated and not used by the what-if cost pipeline.
+- **Ignore legacy modules**: `supply_costs.py`, `solar_costs.py`, and `format_simplified.py` are deprecated and not used by the what-if cost pipeline.
 
 ## Scale & Component Rules
 
