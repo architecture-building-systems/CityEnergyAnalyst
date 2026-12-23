@@ -29,6 +29,8 @@ if TYPE_CHECKING:
     from cea.resources.radiation.radiance import CEADaySim
 
 REQUIRED_BINARIES = {"ds_illum", "gen_dc", "oconv", "radfiles2daysim", "rtrace_dc"}
+SENSOR_SURFACE_OFFSET_M = 0.01
+GROUND_CONTACT_TOLERANCE_M = 1e-6
 
 
 class GridSize(NamedTuple):
@@ -85,7 +87,7 @@ def create_sensor_input_file(rad, chunk_n):
 
 def generate_sensor_surfaces(occface, grid_size, srf_type, orientation, normal, intersection):
     mid_pt = py3dmodel.calculate.face_midpt(occface)
-    location_pt = py3dmodel.modify.move_pt(mid_pt, normal, 0.01)
+    location_pt = py3dmodel.modify.move_pt(mid_pt, normal, SENSOR_SURFACE_OFFSET_M)
     moved_oface = py3dmodel.fetch.topo2topotype(py3dmodel.modify.move(mid_pt, location_pt, occface))
 
     # put it into occ and subdivide surfaces
@@ -151,7 +153,11 @@ def _is_active_sensor(srf_type: str,
     """
     if intersection == 1:
         return False
-    if srf_type == "undersides" and terrain_elevation is not None and coord[2] <= terrain_elevation:
+    if (
+        srf_type == "undersides"
+        and terrain_elevation is not None
+        and coord[2] + SENSOR_SURFACE_OFFSET_M <= terrain_elevation + GROUND_CONTACT_TOLERANCE_M
+    ):
         return False
     return True
 

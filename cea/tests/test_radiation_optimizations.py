@@ -612,3 +612,58 @@ def test_feather_sensor_staging_isolates_run_and_publishes_identical_csv(tmp_pat
     assert not os.path.exists(staged_feather_path)
     assert os.path.exists(staged_locator.get_radiation_building("B1"))
     assert open(published_csv_path, "rb").read() == direct_csv_bytes
+
+
+def test_is_active_sensor_underside_offset_and_float_tolerance():
+    assert daysim._is_active_sensor("undersides", (0.0, 0.0, 10.0 - 0.01), 0, 10.0) is False
+    assert daysim._is_active_sensor("undersides", (0.0, 0.0, 10.1 - 0.01), 0, 10.1) is False
+    assert daysim._is_active_sensor("undersides", (0.0, 0.0, 10.005 - 0.01), 0, 10.0) is True
+    assert daysim._is_active_sensor("undersides", (0.0, 0.0, 13.0 - 0.01), 0, 10.0) is True
+    assert daysim._is_active_sensor("walls", (0.0, 0.0, 13.0), 1, 10.0) is False
+
+
+def test_buildings_to_simulate_deduplicates_preserving_order():
+    from cea.resources.radiation.main import buildings_to_simulate
+
+    settings = SimpleNamespace(name="radiation", buildings=["B2", "B1", "B2", "MISSING", "B1"])
+    assert buildings_to_simulate(settings, ["B1", "B2", "B3"]) == ["B2", "B1"]
+
+
+def test_building_2d_to_3d_rejects_duplicate_architecture_or_material_names(tmp_path):
+    x0, y0 = 460000.0, 5240000.0
+    crs = "EPSG:32632"
+    zone_df = gpd.GeoDataFrame(
+        {"name": ["B1", "B2"], "height_ag": [6.0, 6.0], "floors_ag": [2, 2]},
+        geometry=[
+            shapely.box(x0 + 20, y0 - 40, x0 + 30, y0 - 30),
+            shapely.box(x0 + 50, y0 - 40, x0 + 60, y0 - 30),
+        ],
+        crs=crs,
+    ).set_index("name", drop=False)
+    surroundings_df = gpd.GeoDataFrame({"name": []}, geometry=[], crs=crs)
+    em = ElevationMap.read_raster(_make_mem_terrain(x0, y0))
+    config = _make_streaming_config()
+
+    dup_arch_df = pd.DataFrame({
+        "name": ["B1", "B1", "B2"],
+        "wwr_west": [0.1, 0.2, 0.3],
+        "wwr_east": [0.1, 0.2, 0.3],
+        "wwr_north": [0.1, 0.2, 0.3],
+        "wwr_south": [0.1, 0.2, 0.3],
+    }).set_index("name")
+    with pytest.raises(ValueError, match="Duplicate building names found in architecture lookup"):
+        geometry_generator.building_2d_to_3d(zone_df, surroundings_df, dup_arch_df, em, config)
+
+    valid_arch_df = dup_arch_df.iloc[1:]
+    dup_materials_df = pd.DataFrame({
+        "name": ["B1", "B1", "B2"],
+        "type_win": ["W1", "W2", "W3"],
+        "type_wall": ["A1", "A2", "A3"],
+        "type_roof": ["R1", "R2", "R3"],
+    }).set_index("name")
+    with pytest.raises(ValueError, match="Duplicate building names found in material properties lookup"):
+        geometry_generator.building_2d_to_3d(
+            zone_df, surroundings_df, valid_arch_df, em, config,
+            rad_fragments_dir=str(tmp_path / "frags"),
+            building_surface_properties=dup_materials_df,
+        )

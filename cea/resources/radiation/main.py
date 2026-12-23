@@ -97,7 +97,8 @@ def buildings_to_simulate(settings, zone_building_names) -> list[str]:
     "succeeding" having simulated nothing and letting demand fail later on the missing
     radiation files.
     """
-    names = [name for name in settings.buildings if name in zone_building_names]
+    zone_set = set(zone_building_names)
+    names = list(dict.fromkeys(name for name in settings.buildings if name in zone_set))
     if not names:
         raise cea.ConfigError(
             f"No buildings to simulate: nothing selected in `{settings.name}:buildings` "
@@ -108,7 +109,8 @@ def buildings_to_simulate(settings, zone_building_names) -> list[str]:
 
 
 def run_daysim_simulation(cea_daysim: CEADaySim, zone_building_names, locator, settings, num_processes=1,
-                          sensor_staging_dir: str | None = None):
+                          sensor_staging_dir: str | None = None,
+                          selected_buildings: list[str] | None = None):
     """Run DAYSIM radiation for the selected buildings (`buildings_to_simulate`), in
     chunks of `settings.n_buildings_in_chunk`, and write each building's radiation CSV."""
     weather_path = locator.get_weather_file()
@@ -116,7 +118,10 @@ def run_daysim_simulation(cea_daysim: CEADaySim, zone_building_names, locator, s
     weatherfile = epwreader.epw_reader(weather_path)
     max_global = weatherfile['glohorrad_Whm2'].max()
 
-    list_of_building_names = buildings_to_simulate(settings, zone_building_names)
+    if selected_buildings is None:
+        list_of_building_names = buildings_to_simulate(settings, zone_building_names)
+    else:
+        list_of_building_names = list(dict.fromkeys(selected_buildings))
     # get chunks of buildings to iterate
     chunks = [list_of_building_names[i:i + settings.n_buildings_in_chunk] for i in
               range(0, len(list_of_building_names),
@@ -165,7 +170,7 @@ def main(config: cea.config.Configuration):
     migrate_void_deck_data(locator)
     # Check the selection before cleanup_output_folder deletes the previous run's results:
     # a misconfigured selection should cost a second, not the whole radiance setup below.
-    selected_buildings = set(buildings_to_simulate(config.radiation, locator.get_zone_building_names()))
+    buildings_to_simulate(config.radiation, locator.get_zone_building_names())
     # Remove stale radiation outputs from a previous run
     from cea.utilities.output_cleanup import cleanup_output_folder
     cleanup_output_folder(locator.get_solar_radiation_folder())
@@ -189,6 +194,8 @@ def main(config: cea.config.Configuration):
 
     verify_input_geometry_zone(zone_df)
     verify_input_geometry_surroundings(surroundings_df)
+    buildings_to_run = buildings_to_simulate(config.radiation, zone_df["name"].tolist())
+    selected_buildings = set(buildings_to_run)
 
     if os.path.exists(trees_path):
         print(f"trees: {trees_path}")
@@ -253,7 +260,8 @@ def main(config: cea.config.Configuration):
     time1 = time.time()
     run_daysim_simulation(cea_daysim, zone_building_names, locator, config.radiation,
                           num_processes=config.get_number_of_processes(),
-                          sensor_staging_dir=sensor_staging_dir)
+                          sensor_staging_dir=sensor_staging_dir,
+                          selected_buildings=buildings_to_run)
 
     # Remove staging location after everything is successful
     shutil.rmtree(daysim_staging_location)

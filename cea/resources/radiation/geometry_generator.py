@@ -447,6 +447,10 @@ def building_2d_to_3d(zone_df: gpd.GeoDataFrame,
         nearby_solids_per_zone = [[] for _ in range(n)]
         surroundings_building_solid_list = []
 
+    if architecture_wwr_df.index.has_duplicates:
+        duplicates = architecture_wwr_df.index[architecture_wwr_df.index.duplicated()].unique().tolist()
+        raise ValueError(f"Duplicate building names found in architecture lookup: {duplicates}")
+
     wwr_tuples = [
         (float(row.wwr_west), float(row.wwr_east), float(row.wwr_north), float(row.wwr_south))
         for row in architecture_wwr_df.loc[
@@ -457,6 +461,11 @@ def building_2d_to_3d(zone_df: gpd.GeoDataFrame,
     if rad_fragments_dir is not None:
         if building_surface_properties is None:
             raise ValueError("building_surface_properties is required when rad_fragments_dir is provided.")
+        if building_surface_properties.index.has_duplicates:
+            duplicates = building_surface_properties.index[
+                building_surface_properties.index.duplicated()
+            ].unique().tolist()
+            raise ValueError(f"Duplicate building names found in material properties lookup: {duplicates}")
         os.makedirs(rad_fragments_dir, exist_ok=True)
         rad_fragment_paths = [os.path.join(rad_fragments_dir, f'zone_{i}.rad') for i in range(n)]
         material_dicts = building_surface_properties.loc[
