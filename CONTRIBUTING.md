@@ -39,7 +39,7 @@ Thanks for taking the time to contribute! This guide covers what you need to kno
 ## Opening a Pull Request
 
 - Give the PR a clear, descriptive title — it becomes the permanent commit message on `master` after squash-merge, so "fix bug" or "updates" isn't enough.
-- Use the PR template — describe what the PR does, how to test it, and the expected behavior.
+- Use the [PR template](.github/pull_request_template.md) — summarize what the PR changes and why, note any impact on results or breaking changes, state what you tested locally, and disclose any AI assistance used.
 - Link the issue it resolves (e.g. "Fixes #1234").
 - GitHub Actions runs unit tests on qualifying source and dependency changes. For non-draft PRs, it also runs the integration suite; check results on the PR page. Documentation-only changes do not trigger this test workflow.
 - A maintainer will review your PR, may ask for changes, and will handle merging (squash merge) once it's ready. See [how to review a pull request](docs/developer/how-to-review-a-pull-request.rst) if you're reviewing others' work.
