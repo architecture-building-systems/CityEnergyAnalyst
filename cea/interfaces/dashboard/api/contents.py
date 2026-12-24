@@ -19,6 +19,7 @@ from cea.datamanagement.format_helper.cea4_verify_db import cea4_verify_db
 from cea.interfaces.dashboard.api.project import get_project_choices
 from cea.interfaces.dashboard.api.utils import CEAProjectLenient, validate_scenario_name
 from cea.interfaces.dashboard.dependencies import CEAProjectRoot, CEAServerLimits
+from cea.interfaces.dashboard.lib.downloads import OutputFileType, VALID_EXTENSIONS
 from cea.interfaces.dashboard.lib.logs import getCEAServerLogger
 from cea.interfaces.dashboard.settings import get_settings
 from cea.interfaces.dashboard.utils import secure_path, secure_join_under_root, OutsideProjectRootError
@@ -137,12 +138,6 @@ async def get_contents(project_root: CEAProjectRoot, content_type: ContentType,
 class UploadScenario(BaseModel):
     file: UploadFile
     type: Literal["current", "existing", "new"]
-
-
-VALID_EXTENSIONS = {".shp", ".dbf", ".prj", ".cpg", ".shx",
-                    ".csv", ".xls", ".xlsx",
-                    ".epw", ".tiff", ".tif", ".txt",
-                    ".feather"}
 
 
 class UploadScenarioResult(BaseModel):
@@ -388,11 +383,6 @@ async def upload_scenario(form: Annotated[UploadScenario, Form()], project_root:
             os.unlink(temp_file_path)
 
     return upload_result
-
-class OutputFileType(StrEnum):
-    SUMMARY = "summary"
-    DETAILED = "detailed"
-    EXPORT = "export"
 
 class DownloadScenario(BaseModel):
     project: str

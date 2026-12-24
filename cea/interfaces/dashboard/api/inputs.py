@@ -16,14 +16,12 @@ import geopandas
 import pandas as pd
 from fastapi import APIRouter, HTTPException, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
-from fiona.errors import DriverError
 from pydantic import BaseModel, Field
 
 import cea.config
 import cea.databases
 import cea.inputlocator
 from cea.datamanagement import archetype_lock
-from cea.datamanagement.archetypes_mapper import archetypes_mapper
 from cea.datamanagement.district_pathways.pathway_timeline import PathwayChildScenario
 from cea.datamanagement.databases_verification import (
     COLUMNS_ZONE_GEOMETRY,
@@ -45,9 +43,7 @@ from cea.interfaces.dashboard.utils import (
     OutsideProjectRootError,
 )
 from cea.interfaces.dashboard.api.utils import CEAScenario
-from cea.plots.supply_system.a_supply_system_map import get_building_connectivity, newer_network_layout_exists
 from cea.plots.variable_naming import get_color_array
-from cea.technologies.network_layout.main import auto_layout_network, NetworkLayout
 from cea.utilities.file_lock import FileLock
 from cea.utilities.schedule_reader import schedule_to_file, read_cea_schedule, save_cea_schedules
 from cea.utilities.standardize_coordinates import (
@@ -58,6 +54,10 @@ from cea.utilities.standardize_coordinates import (
 router = APIRouter()
 
 logger = getCEAServerLogger("cea-server-inputs")
+
+# Match pyogrio.errors.DataSourceError / fiona.errors.DriverError by name so we
+# do not eagerly import fiona or pyogrio (and libgdal) at router registration.
+_GEO_DRIVER_ERRORS = ("DataSourceError", "DriverError")
 
 
 COLORS = {
@@ -200,6 +200,8 @@ def remap_and_relock(locator: cea.inputlocator.InputLocator, buildings: list[str
     mapper call and then stamp `mapped_at` to now -- the mapper just ran, so the lock file's
     record of "last mapped" needs to say so.
     """
+    from cea.datamanagement.archetypes_mapper import archetypes_mapper
+
     archetypes_mapper(
         locator=locator,
         update_architecture_dbf=True,
@@ -455,7 +457,9 @@ async def save_all_inputs(scenario: CEAScenario, form: InputForm):
                 existing_zone = pd.DataFrame(existing_zone.drop(columns='geometry')).set_index('name')
                 remap_buildings = archetype_lock.buildings_needing_remap(
                     tables['zone'], existing_zone)
-            except (IOError, DriverError, ValueError, KeyError, FileNotFoundError) as e:
+            except Exception as e:
+                if not isinstance(e, (IOError, ValueError, KeyError, FileNotFoundError)) and type(e).__name__ not in _GEO_DRIVER_ERRORS:
+                    raise
                 logger.warning(f"Could not compare archetype keys, skipping the re-map: {e}")
 
         # Nothing is written until every shapefile payload has been checked. The loop below
@@ -666,7 +670,9 @@ def get_building_properties(scenario: str):
                     table_df['reference'] = None
                 available_columns = set(table_df.columns)
                 store['tables'][db] = table_df.set_index("name").to_dict(orient='index')
-        except (IOError, DriverError, ValueError, FileNotFoundError) as e:
+        except Exception as e:
+            if not isinstance(e, (IOError, ValueError, FileNotFoundError)) and type(e).__name__ not in _GEO_DRIVER_ERRORS:
+                raise
             logger.warning(f"Error reading {db} from {file_path}: {e}")
             store['tables'][db] = None
 
@@ -709,6 +715,8 @@ def get_building_properties(scenario: str):
 def get_network(scenario: str, network_type):
     # TODO: Get a list of names and send all in the json
     try:
+        from cea.plots.supply_system.a_supply_system_map import get_building_connectivity, newer_network_layout_exists
+
         locator = cea.inputlocator.InputLocator(scenario)
         building_connectivity = get_building_connectivity(locator)
         network_type = network_type.upper()
@@ -728,6 +736,8 @@ def get_network(scenario: str, network_type):
             config.network_layout.connected_buildings = connected_buildings
             # Ignore demand and creating plants for layout in map
             config.network_layout.consider_only_buildings_with_demand = False
+            from cea.technologies.network_layout.main import auto_layout_network, NetworkLayout
+
             network_layout = NetworkLayout(network_layout=config.network_layout)
             auto_layout_network(network_layout, locator, output_name_network=network_name)
 
@@ -796,13 +806,13 @@ def df_to_json(file_location, root=None):
         out = table_df.to_crs(get_geographic_coordinate_system())
         out = json.loads(out.to_json())
         return out, crs
-    except (IOError, DriverError, FileNotFoundError) as e:
-        # Through the logger, naming the file. Returning None here is invisible until a later
-        # save trips over it -- `save_all_inputs` reads `geojsons[db]['features']` -- so the
-        # 500 it eventually raises points at the save, not at whatever actually failed here.
-        logger.warning(f"Could not read geometry for the Input Editor from {file_location}: {e}")
-        return None, None
-    except Exception:
+    except Exception as e:
+        if isinstance(e, (IOError, FileNotFoundError)) or type(e).__name__ in _GEO_DRIVER_ERRORS:
+            # Through the logger, naming the file. Returning None here is invisible until a later
+            # save trips over it -- `save_all_inputs` reads `geojsons[db]['features']` -- so the
+            # 500 it eventually raises points at the save, not at whatever actually failed here.
+            logger.warning(f"Could not read geometry for the Input Editor from {file_location}: {e}")
+            return None, None
         logger.exception(f"Could not read geometry for the Input Editor from {file_location}")
         return None, None
 
@@ -892,7 +902,9 @@ async def put_input_database_data(
                         zone_df = geopandas.read_file(locator.get_zone_geometry())
                         buildings = archetype_lock.buildings_using_archetypes(
                             zone_df, const_types=const_types, use_types=use_types)
-                    except (IOError, DriverError, ValueError, KeyError, FileNotFoundError) as e:
+                    except Exception as e:
+                        if not isinstance(e, (IOError, ValueError, KeyError, FileNotFoundError)) and type(e).__name__ not in _GEO_DRIVER_ERRORS:
+                            raise
                         logger.warning(f"Could not compare archetype codes, skipping the re-map: {e}")
                 if buildings:
                     try:

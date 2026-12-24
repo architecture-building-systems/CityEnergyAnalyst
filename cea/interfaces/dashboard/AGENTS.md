@@ -33,7 +33,7 @@ React frontend lives in a sibling `CityEnergyAnalyst-GUI` checkout next to this 
 
 ## Job, Worker & Server Lifecycle (`server/`)
 
-All job/stream/server endpoints live under `/server` (plus `server/downloads.py` for download state machine, temp zip cleanup, and SocketIO events).
+All job/stream/server endpoints live under `/server` (download state machine, temp zip cleanup, and SocketIO events live in `lib/downloads.py` so `bootstrap.py` stays decoupled from `server/` and `api/`).
 
 - **Job creation (`POST /server/jobs/new`)**: stages uploads via `tempfile.mkdtemp` and overrides any client `parameters["scenario"]` using `server/jobs.py::resolve_job_scenario()` + `api/utils.py::script_takes_scenario_path()`. `scenario` is globally reserved across `default.config` (`test_only_general_scenario_is_named_scenario`).
 - **States & locking**: `PENDING -> STARTED -> SUCCESS/ERROR/CANCELED/KILLED`; `DELETE /server/jobs/{id}` sets `deleted_at`/`deleted_by` (blocked if `STARTED`). HTTP transition endpoints use `LockedOwnedJob` (auth + `SELECT ... FOR UPDATE` + deferred `stdout`/`stderr`), whereas internal `kill_job()` uses `session.get` with neither.

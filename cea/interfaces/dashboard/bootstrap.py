@@ -4,7 +4,7 @@ import asyncio
 from cea.interfaces.dashboard.lib.database.models import create_db_and_tables
 from cea.interfaces.dashboard.lib.database.session import close_db_connection, get_session_context
 from cea.interfaces.dashboard.lib.logs import logger
-from cea.interfaces.dashboard.server.downloads import cleanup_old_downloads, cleanup_stale_downloads
+from cea.interfaces.dashboard.lib.downloads import cleanup_old_downloads, cleanup_stale_downloads
 
 
 async def initialize_dashboard() -> None:
