@@ -16,12 +16,15 @@ import pandas as pd
 
 import cea.config
 import cea.inputlocator
+from cea.datamanagement._osmnx import configure_osmnx
 from cea.datamanagement.databases_verification import COLUMNS_ZONE, MINIMUM_STOREY_HEIGHT_M
 from cea.datamanagement.utils import VOID_HEIGHT_COLUMN
 from cea.demand import constants
 from cea.datamanagement.constants import OSM_BUILDING_CATEGORIES, OTHER_OSM_CATEGORIES_UNCONDITIONED, GRID_SIZE_M, EARTH_RADIUS_M
 from cea.utilities.standardize_coordinates import get_projected_coordinate_system, get_geographic_coordinate_system, \
     get_lat_lon_projected_shapefile
+
+configure_osmnx()
 
 __author__ = "Jimeno Fonseca"
 __copyright__ = "Copyright 2019, Architecture and Building Systems - ETH Zurich"

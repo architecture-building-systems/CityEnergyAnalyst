@@ -2,7 +2,6 @@ import warnings
 
 import geopandas
 import utm
-from osgeo import gdal, osr
 
 __author__ = "Jimeno A. Fonseca"
 __copyright__ = "Copyright 2017, Architecture and Building Systems - ETH Zurich"
@@ -28,6 +27,8 @@ def shapefile_to_WSG_and_UTM(shapefile_path):
 
 
 def raster_to_WSG_and_UTM(raster_path, lat, lon):
+    from osgeo import gdal, osr
+
     raster = None
     try:
         raster = gdal.Open(raster_path)

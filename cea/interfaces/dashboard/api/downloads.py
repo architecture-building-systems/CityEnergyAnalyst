@@ -20,7 +20,7 @@ from cea.interfaces.dashboard.lib.database.models import Download, DownloadState
 from cea.interfaces.dashboard.lib.logs import logger
 from cea.interfaces.dashboard.lib.auth.tokens import create_download_token, verify_download_token
 from cea.interfaces.dashboard.lib.socketio import emit_with_retry
-from cea.interfaces.dashboard.server.downloads import (
+from cea.interfaces.dashboard.lib.downloads import (
     create_download,
     cleanup_download,
     mark_download_downloaded,

@@ -2,13 +2,11 @@ import json
 import os
 from typing import Literal, Optional
 
-import osmnx
 import pandas as pd
 import requests
 from fastapi import APIRouter, HTTPException, status
 
 import geopandas as gpd
-from osmnx._errors import ResponseStatusCodeError
 from pydantic import BaseModel
 
 from cea.datamanagement.databases_verification import verify_input_geometry_zone, verify_input_geometry_surroundings, \
@@ -24,6 +22,11 @@ async def fetch_buildings(generate: bool = False, polygon: str = None, path: str
     if generate:
         if polygon is None:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing polygon")
+        import osmnx
+        from osmnx._errors import ResponseStatusCodeError
+        from cea.datamanagement._osmnx import configure_osmnx
+
+        configure_osmnx()
         try:
             site_polygon = gpd.read_file(polygon, crs="epsg:4326")
 

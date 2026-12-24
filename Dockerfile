@@ -10,6 +10,7 @@ RUN pixi install --locked -e prod
 COPY . /src
 RUN pixi run -e prod pip wheel --no-deps --no-build-isolation /src --wheel-dir /wheels \
  && pixi run -e prod pip install --no-deps /wheels/cityenergyanalyst-*.whl \
+ && pixi run -e prod python -m compileall -q /app/.pixi/envs/prod/lib/python3.12/site-packages/cea \
  && pixi run -e prod python -c "import cea; print(cea.__version__)"
 
 # activation script (sets PATH, CONDA_PREFIX and GDAL_DATA/PROJ_* via activate.d) and entrypoint
@@ -46,6 +47,9 @@ WORKDIR /home/cea
 RUN cea-config write --general:project /project/reference-case-open \
  && cea-config write --general:scenario-name baseline \
  && cea-config write --server:host 0.0.0.0
+
+# Pre-warm bytecode and matplotlib font cache for the runtime user
+RUN python -c "import cea.interfaces.dashboard.app, matplotlib.font_manager"
 
 # Expose dashboard port
 EXPOSE 5050
