@@ -65,4 +65,4 @@ Follow `CONTRIBUTING.md` when branching, committing, or opening PRs. Key repo ru
 
 ## Environment Setup
 
-See `pyproject.toml` for pixi tasks (`setup-dev`, `unittest`, `integration`, `lint` under `[tool.pixi.tasks]`) and the `cea` CLI entry point (`[project.scripts]`), and `Dockerfile` for the container build.
+See `pyproject.toml` for pixi tasks (`unittest`, `integration`, `lint`, `build-wheel`), environments (`default` for dev with editable CEA, `test` for CI, `prod` for Docker/runtime), and the `cea` CLI entry point (`[project.scripts]`), and `Dockerfile` for the container build.

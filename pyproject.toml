@@ -160,11 +160,8 @@ integration = "cea test --type integration"
 coverage = "pytest --cov=cea cea/tests/"
 
 # Development tasks
-lint = {cmd = "ruff check --fix ."}
-setup-dev = {cmd = "pip install -e . --group dev"}
-build-wheel = {cmd = "uv build"}
-export-spec = {cmd = "pixi workspace export conda-explicit-spec --ignore-pypi-errors conda-spec"}
-export-conda = {cmd = "pixi workspace export conda-environment environment.yml"}
+export-spec = {cmd = "pixi workspace export conda-explicit-spec -e prod --ignore-pypi-errors conda-spec"}
+export-conda = {cmd = "pixi workspace export conda-environment -e prod --name cea --no-pypi environment.yml"}
 
 [tool.pixi.dependencies]
 # Scientific/geospatial packages (also in main dependencies - conda-forge preferred)
@@ -191,7 +188,20 @@ osmnx = ">=2.0.0"
 fiona = "*"
 gdal = "*"
 
+[tool.pixi.feature.dev.dependencies]
 # Development tools (pixi-only)
 notebook = "*"
 pixi-pycharm = ">=0.0.8,<0.0.9" # for pycharm support
 uv = "*"
+
+[tool.pixi.feature.dev.pypi-dependencies]
+cityenergyanalyst = { path = ".", editable = true }
+
+[tool.pixi.feature.dev.tasks]
+lint = {cmd = "ruff check --fix ."}
+build-wheel = {cmd = "uv build"}
+
+[tool.pixi.environments]
+default = { features = ["dev"], solve-group = "default" }
+test = { features = ["test"], solve-group = "default" }
+prod = { features = [], solve-group = "default" }

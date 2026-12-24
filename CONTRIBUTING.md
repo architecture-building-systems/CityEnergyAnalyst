@@ -7,9 +7,10 @@ Thanks for taking the time to contribute! This guide covers what you need to kno
 - **Open an issue first** (or comment on an existing one) for anything beyond a small fix, so we can coordinate and avoid duplicate work: https://github.com/architecture-building-systems/CityEnergyAnalyst/issues/new/choose
 - Set up your development environment with [Pixi](https://pixi.sh):
   ```bash
-  pixi install && pixi run setup-dev
+  pixi install
   pixi run cea dashboard  # launch the dashboard to check your setup
   ```
+  The `default` environment includes all runtime deps, Pixi-only dev tools (`notebook`, `uv`, `pixi-pycharm`), the `dev` dependency group (`pytest`, `ruff`, `sphinx`), and an editable install of CEA. Use `-e test` for the slim CI environment and `-e prod` for the slim runtime environment used by Docker and `environment.yml`.
 
 ## Making a change
 
