@@ -61,7 +61,8 @@ City Energy Analyst (CEA) - Urban building energy simulation platform for low-ca
 Follow `CONTRIBUTING.md` when branching, committing, or opening PRs. Key repo rules:
 - Branch from `master`; PRs are **squash-merged**, so the PR title becomes the permanent commit subject (plain imperative sentence, e.g. `Handle empty weather files`, no `feat:`/`fix:` prefix).
 - Run `pixi run lint` and `pixi run unittest` before opening a PR that touches Python code; keep PRs single-scope and avoid unrelated `pixi.lock` churn.
-- When working as an AI agent, follow "Using AI tools" in `CONTRIBUTING.md`: get the human's review before each commit, push, PR or comment, and state in the PR description that AI was used and for what.
+- When drafting a PR description (including via `gh` or MCP tools, which bypass GitHub's template auto-fill), read and follow `.github/pull_request_template.md` — fill every section concisely and report exact test commands and results.
+- When working as an AI agent, follow "Using AI tools" in `CONTRIBUTING.md`: get the human's review before each commit, push, PR or comment, and disclose in `## AI use` which tool was used and for what.
 
 ## Environment Setup
 
