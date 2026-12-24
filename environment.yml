@@ -20,8 +20,4 @@ dependencies:
 - osmnx >=2.0.0
 - fiona *
 - gdal *
-- notebook *
-- python 3.12.*
-- pip
-# - pixi-pycharm >=0.0.8,<0.0.9
-# - uv *
+- python >=3.12

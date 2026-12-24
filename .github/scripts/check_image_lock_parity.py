@@ -30,7 +30,7 @@ def locked_packages(lock_path: str) -> dict[str, str]:
         lock = yaml.safe_load(f)
 
     platform = next(p["name"] for p in lock["platforms"] if p.get("subdir") == "linux-64")
-    entries = lock["environments"]["default"]["packages"][platform]
+    entries = lock["environments"]["prod"]["packages"][platform]
     urls = {entry.get("pypi") or entry["conda"] for entry in entries}
 
     packages = {}

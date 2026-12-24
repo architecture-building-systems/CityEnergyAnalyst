@@ -176,8 +176,17 @@ This tool will:
 - Render all rst files to html
 - Open any documentation html's for files identified by a Gitdiff.
 
-Finally, any changes to the conda environment need to be reflected in the ``CityEnergyAnalyst/environment.yml`` file and if your code writes any new output variables or files,
-the ``CityEnergyAnalyst/cea/schemas.yml`` should be updated accordingly.
+Finally, check lockfile and schema updates before releasing:
+
+- Bumping ``__version__`` in ``cea/__init__.py`` alone does **not** require re-locking ``pixi.lock``.
+  Because ``pyproject.toml`` uses ``dynamic = ["version"]``, ``pixi.lock`` v7 stores the editable
+  ``cityenergyanalyst`` entry (``pypi: ./``) without a ``version`` field.
+- If dependencies in ``pyproject.toml`` changed for the release, run ``pixi lock`` (enforced via
+  ``pixi lock --check`` and ``--locked`` in Docker and CI) and regenerate ``environment.yml`` with
+  ``pixi run export-conda`` (which exports the slim ``prod`` environment). Update ``conda-lock.yml``
+  as well if the Windows installer (``.github/workflows/setup_build.yml``) needs the updated conda pins.
+- If your code writes any new output variables or files, update ``CityEnergyAnalyst/cea/schemas.yml``
+  accordingly.
 
 For more information, check out the :doc:`/tutorials/how-to-document-cea`.
 

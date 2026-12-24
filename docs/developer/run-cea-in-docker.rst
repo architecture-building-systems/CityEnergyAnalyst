@@ -65,7 +65,7 @@ Running the image in a new container
 
 1. To test the docker image::
 
-    > docker run --rm dockeruser/cea bash -c "uv pip install pytest && cea test"
+    > docker run --rm dockeruser/cea bash -c "pip install --no-cache-dir pytest && cea test"
 
    * ``pytest`` is not part of the image, so it is installed first.
 
