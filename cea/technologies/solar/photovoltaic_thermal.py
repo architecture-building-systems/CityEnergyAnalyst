@@ -100,7 +100,7 @@ def calc_PVT(locator, config, type_pvpanel, type_scpanel, latitude, longitude, w
             sensors_metadata_cat = solar_equations.calc_spacing_custom_angle(sensors_metadata_clean, solar_properties,
                                                                            max_annual_radiation, panel_properties_PV,
                                                                            config.solar.panel_tilt_angle,
-                                                                           max_roof_coverage)
+                                                                           max_roof_coverage, latitude)
             # print('calculating separation for custom tilt angle done')
 
         # group the sensors with the same tilt, surface azimuth, and total radiation
@@ -219,7 +219,10 @@ def calc_PVT_generation(sensor_groups, weather_data, date_local, solar_propertie
 
     for group in range(number_groups):
         # read panel properties of each group
-        teta_z_deg = prop_observers.loc[group, 'surface_azimuth_deg']
+        surface_azimuth_deg = prop_observers.loc[group, 'surface_azimuth_deg']  # north = 0; calc_IAM_beam_SC converts it
+        teta_z_deg = surface_azimuth_deg
+        if latitude >= 0:  # the panel azimuth in the convention of the sun azimuth Az (Duffie & Beckman: south = 0)
+            teta_z_deg = teta_z_deg - 180
         module_area_per_group_m2 = prop_observers.loc[group, 'area_installed_module_m2']
         tilt_angle_deg = prop_observers.loc[group, 'B_deg']  # tilt angle of panels
 
@@ -249,7 +252,7 @@ def calc_PVT_generation(sensor_groups, weather_data, date_local, solar_propertie
 
         ## SC heat generation
         # calculate incidence angle modifier for beam radiation
-        IAM_b = calc_IAM_beam_SC(solar_properties, teta_z_deg, tilt_angle_deg, panel_properties_SC['type'], latitude)
+        IAM_b = calc_IAM_beam_SC(solar_properties, surface_azimuth_deg, tilt_angle_deg, panel_properties_SC['type'], latitude)
         list_results_from_PVT[group] = calc_PVT_module(config, radiation_Wperm2, panel_properties_SC,
                                                        panel_properties_PV,
                                                        weather_data.drybulb_C, IAM_b, tilt_angle_deg,
