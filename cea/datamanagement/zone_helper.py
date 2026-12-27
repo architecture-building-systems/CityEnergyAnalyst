@@ -90,14 +90,15 @@ def assign_attributes(shapefile, buildings_height, buildings_floors, buildings_h
         # receive the median and are labelled as estimated rather than coerced to 0.
         for column in ('min_height', 'building:min_level', 'roof:levels'):
             if column in shapefile.columns:
-                shapefile[column] = pd.to_numeric(shapefile[column], errors='coerce').fillna(0)
+                shapefile[column] = pd.to_numeric(shapefile[column], errors='coerce').replace(
+                    [np.inf, -np.inf], np.nan).fillna(0)
                 if column != 'min_height':
                     shapefile[column] = shapefile[column].astype(int)
             else:
                 shapefile[column] = 0
 
         raw_height = (
-            pd.to_numeric(shapefile['height'], errors='coerce')
+            pd.to_numeric(shapefile['height'], errors='coerce').replace([np.inf, -np.inf], np.nan)
             if 'height' in list_of_columns
             else pd.Series(np.nan, index=shapefile.index, dtype=float)
         )

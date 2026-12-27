@@ -397,6 +397,17 @@ class TestZoneAndSurroundingsWithOverture:
         assert result["height_ag"].iloc[0] == height
         assert result["reference"].iloc[0] == reference
 
+    @pytest.mark.parametrize("column", ["height", "min_height", "building:min_level", "roof:levels"])
+    def test_infinite_tags_are_treated_as_missing(self, column):
+        def buildings():
+            return gpd.GeoDataFrame({"building": ["yes"], column: ["inf"]}, geometry=[BUILDING_A], crs="EPSG:4326")
+
+        zone = zone_helper.assign_attributes(buildings(), None, None, 3.0, 1, key="B")
+        surroundings = surroundings_helper.clean_attributes(buildings(), key="CEA")
+        for result in (zone, surroundings):
+            assert result["floors_ag"].iloc[0] == 3
+            assert result["height_ag"].iloc[0] == 9.0
+
     def test_height_only_building_keeps_footprint_over_taller_estimated_one(self):
         measured = box(8.5135, 47.1760, 8.5140, 47.1763)
         estimated = box(8.5138, 47.1760, 8.5143, 47.1763)

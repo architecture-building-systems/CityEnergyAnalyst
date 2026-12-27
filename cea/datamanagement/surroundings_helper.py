@@ -77,7 +77,7 @@ def clean_attributes(shapefile, key, source_label="OSM"):
     list_of_columns = shapefile.columns
 
     raw_height = (
-        pd.to_numeric(shapefile['height'], errors='coerce')
+        pd.to_numeric(shapefile['height'], errors='coerce').replace([np.inf, -np.inf], np.nan)
         if 'height' in list_of_columns
         else pd.Series(np.nan, index=shapefile.index, dtype=float)
     )
