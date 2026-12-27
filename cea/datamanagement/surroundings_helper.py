@@ -15,10 +15,14 @@ from shapely import MultiPolygon
 
 import cea.config
 import cea.inputlocator
+from cea.datamanagement._osmnx import configure_osmnx
+from cea.datamanagement.utils import generate_empty_surroundings  # noqa: F401
 from cea.datamanagement.zone_helper import parse_building_floors, clean_geometries
 from cea.demand import constants
 from cea.utilities.standardize_coordinates import get_projected_coordinate_system, get_geographic_coordinate_system, \
     get_lat_lon_projected_shapefile
+
+configure_osmnx()
 
 __author__ = "Jimeno Fonseca"
 __copyright__ = "Copyright 2018, Architecture and Building Systems - ETH Zurich"
@@ -29,8 +33,7 @@ __maintainer__ = "Daren Thomas"
 __email__ = "cea@arch.ethz.ch"
 __status__ = "Production"
 
-def generate_empty_surroundings(crs) -> gdf:
-    return gdf(columns=["name", "height_ag", "floors_ag"], geometry=[], crs=crs)
+
 
 
 def calc_surrounding_area(zone_gdf: gdf, buffer_m: float):

@@ -14,7 +14,6 @@ import sqlalchemy.exc
 from fastapi import APIRouter, UploadFile, Form, HTTPException, Query, status, Path, Depends
 from fastapi.concurrency import run_in_threadpool
 from geopandas import GeoDataFrame
-from osgeo import gdal
 from pydantic import BaseModel
 from shapely.geometry import shape
 from starlette.datastructures import UploadFile as _UploadFile
@@ -22,11 +21,10 @@ from typing_extensions import Annotated
 
 import cea.config
 import cea.inputlocator
-from cea.datamanagement.utils import VOID_HEIGHT_COLUMN
+from cea.datamanagement.utils import VOID_HEIGHT_COLUMN, generate_empty_surroundings
 from cea.datamanagement.databases_verification import verify_input_geometry_zone, verify_input_geometry_surroundings, \
     verify_input_typology, COLUMNS_ZONE_TYPOLOGY, COLUMNS_ZONE_GEOMETRY, \
     OPTIONAL_COLUMNS_ZONE_GEOMETRY, verify_input_terrain
-from cea.datamanagement.surroundings_helper import generate_empty_surroundings
 from cea.interfaces.dashboard.dependencies import CEAConfig, CEAProjectRoot, CEAProjectInfo, \
     create_project, CEAUserID, \
     CEAServerLimits
@@ -550,6 +548,8 @@ async def create_new_scenario(cea_project: CEAProject, scenario_form: Annotated[
 
             async with scenario_form.get_terrain_file() as terrain_path:
                 # Ensure terrain is the same projection system
+                from osgeo import gdal
+
                 terrain = raster_to_WSG_and_UTM(terrain_path, lat, lon)
                 try:
                     driver = gdal.GetDriverByName('GTiff')

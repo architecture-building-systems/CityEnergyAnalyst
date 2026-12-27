@@ -27,6 +27,10 @@ VOID_FLOORS_COLUMN = "void_deck"
 OPTIONAL_VOID_DECK_COLUMNS = [VOID_HEIGHT_COLUMN, VOID_FLOORS_COLUMN]
 
 
+def generate_empty_surroundings(crs) -> gpd.GeoDataFrame:
+    return gpd.GeoDataFrame(columns=["name", "height_ag", "floors_ag"], geometry=[], crs=crs)
+
+
 def _legacy_storey_height(df) -> "pd.Series":
     """Storey height in metres across the full above-ground height, void deck included.
 

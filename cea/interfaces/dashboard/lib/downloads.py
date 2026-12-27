@@ -8,6 +8,7 @@ import zipfile
 import shutil
 import tempfile
 from datetime import datetime, timedelta, timezone
+from enum import StrEnum
 from pathlib import Path
 from typing import Optional
 
@@ -22,7 +23,18 @@ from cea.interfaces.dashboard.lib.database.session import get_session_context
 from cea.interfaces.dashboard.lib.logs import logger
 from cea.interfaces.dashboard.lib.socketio import emit_with_retry
 
-from cea.interfaces.dashboard.api.contents import VALID_EXTENSIONS, OutputFileType
+VALID_EXTENSIONS = {
+    ".shp", ".dbf", ".prj", ".cpg", ".shx",
+    ".csv", ".xls", ".xlsx",
+    ".epw", ".tiff", ".tif", ".txt",
+    ".feather",
+}
+
+
+class OutputFileType(StrEnum):
+    SUMMARY = "summary"
+    DETAILED = "detailed"
+    EXPORT = "export"
 
 # SocketIO Event Models
 class DownloadProgressEvent(BaseModel):
