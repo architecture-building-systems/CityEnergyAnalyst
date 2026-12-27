@@ -21,6 +21,7 @@ from typing_extensions import Annotated
 
 import cea.config
 import cea.inputlocator
+from cea.datamanagement.building_sources import BuildingSourceUnavailableError
 from cea.datamanagement.utils import VOID_HEIGHT_COLUMN, generate_empty_surroundings
 from cea.datamanagement.databases_verification import verify_input_geometry_zone, verify_input_geometry_surroundings, \
     verify_input_typology, COLUMNS_ZONE_TYPOLOGY, COLUMNS_ZONE_GEOMETRY, \
@@ -624,6 +625,11 @@ async def create_new_scenario(cea_project: CEAProject, scenario_form: Annotated[
             shutil.move(config.scenario, new_scenario_path)
         except HTTPException as e:
             raise e from e
+        except BuildingSourceUnavailableError as e:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f'Building source unavailable: {e}',
+            ) from e
         except Exception as e:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

@@ -5,6 +5,7 @@ from typing import Literal, Optional
 
 import pandas as pd
 from fastapi import APIRouter, HTTPException, status
+from fastapi.concurrency import run_in_threadpool
 
 import geopandas as gpd
 from pydantic import BaseModel
@@ -82,7 +83,8 @@ async def fetch_buildings(
 
             provider = get_building_source(source, use_cache=settings.local)
             try:
-                fetched = provider.fetch(geom, geometry_only=True)
+                # Blocking network I/O: keep it off the event loop
+                fetched = await run_in_threadpool(provider.fetch, geom, geometry_only=True)
             except NoBuildingsFoundError:
                 return {"type": "FeatureCollection", "features": []}
 

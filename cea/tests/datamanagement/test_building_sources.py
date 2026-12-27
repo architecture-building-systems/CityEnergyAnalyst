@@ -1,5 +1,4 @@
 import asyncio
-import json
 import os
 from types import SimpleNamespace
 
@@ -141,6 +140,18 @@ class TestAutoFallback:
         with pytest.raises(BuildingSourceUnavailableError, match="503"):
             get_building_source("auto").fetch(SITE_WGS84)
 
+    def test_auto_falls_back_to_overture_when_osm_parts_request_fails(self, monkeypatch):
+        osm = osm_buildings([BUILDING_A], **{"building:levels": ["4"]})
+        err = ResponseStatusCodeError("503 Service Unavailable")
+        ov = overture_buildings([BUILDING_A], height=[12.0])
+
+        monkeypatch.setattr(osmnx, "features_from_polygon", fake_features_from_polygon([osm, err]))
+        monkeypatch.setattr(overture_source, "_fetch_overture_layer", fake_overture_layer({"building": ov}))
+
+        result = get_building_source("auto").fetch(SITE_WGS84, include_parts=True)
+
+        assert result.source_label == "Overture"
+
     def test_surroundings_helper_does_not_write_empty_file_on_unavailable_error(self, tmp_path, monkeypatch):
         config = cea.config.Configuration(cea.config.DEFAULT_CONFIG)
         config.project = str(tmp_path)
@@ -224,6 +235,16 @@ class TestOvertureProvider:
         assert list(result.gdf["description"]) == ["Tower One", "Tower One"]
         assert result.gdf["min_height"].iloc[1] == 9.0
 
+    def test_building_parts_outage_raises(self, monkeypatch):
+        ov = overture_buildings([BUILDING_A], has_parts=[True], height=[12.0])
+        outage = BuildingSourceUnavailableError("S3 timeout")
+        monkeypatch.setattr(
+            overture_source, "_fetch_overture_layer", fake_overture_layer({"building": ov, "building_part": outage})
+        )
+
+        with pytest.raises(BuildingSourceUnavailableError, match="S3 timeout"):
+            OvertureBuildingSource().fetch(SITE_WGS84, include_parts=True)
+
     def test_mixed_height_and_num_floors_derives_missing_floors(self, monkeypatch):
         ov = overture_buildings(
             [BUILDING_A, BUILDING_B],
@@ -263,7 +284,8 @@ class TestOvertureProvider:
             captured["bbox"] = bbox
             return gpd.GeoDataFrame(geometry=[BUILDING_A], crs="EPSG:4326")
 
-        monkeypatch.setenv("HOME", str(tmp_path))
+        cache_file = tmp_path / "overture" / "v2" / "layer.parquet"
+        monkeypatch.setattr(overture_source, "_cache_path", lambda *args: str(cache_file))
         monkeypatch.delenv(overture_source.DISABLE_CACHE_ENV, raising=False)
         monkeypatch.setattr(overture_core, "geodataframe", fake_gdf)
 
@@ -271,6 +293,32 @@ class TestOvertureProvider:
         expected = overture_source._outward_bbox(bbox)
         overture_source._fetch_overture_layer("building", bbox, release="2026-12-16.0", use_cache=True)
         assert captured["bbox"] == expected
+        assert cache_file.exists()
+
+    def test_unversioned_cache_files_are_deleted(self, tmp_path, monkeypatch):
+        import overturemaps.core as overture_core
+
+        folder = tmp_path / "overture"
+        cache_file = folder / overture_source.CACHE_VERSION / "building_new.parquet"
+        cache_file.parent.mkdir(parents=True)
+        gpd.GeoDataFrame(geometry=[BUILDING_A], crs="EPSG:4326").to_parquet(cache_file)
+        old_files = [folder / "building_abc.parquet", folder / "building_part_abc.parquet"]
+        unrelated = folder / "notes.txt"
+        for file in [*old_files, unrelated]:
+            file.write_text("old")
+
+        def no_download(*args, **kwargs):
+            raise AssertionError("the current cache file should be used")
+
+        monkeypatch.setattr(overture_source, "_cache_path", lambda *args: str(cache_file))
+        monkeypatch.delenv(overture_source.DISABLE_CACHE_ENV, raising=False)
+        monkeypatch.setattr(overture_core, "geodataframe", no_download)
+
+        layer = overture_source._fetch_overture_layer("building", SITE_WGS84.bounds, release="2026-12-16.0")
+
+        assert len(layer) == 1
+        assert not any(file.exists() for file in old_files)
+        assert unrelated.exists()
 
 
 class TestZoneAndSurroundingsWithOverture:
@@ -331,6 +379,21 @@ class TestZoneAndSurroundingsWithOverture:
             "Overture - as it is",
             "Overture - median values of all buildings",
         ]
+
+    @pytest.mark.parametrize("columns, floors, height, reference", [
+        # Roof levels alone are a measurement, with or without a `building:levels` column
+        ({"building:levels": ["0"], "roof:levels": ["5"]}, 5, 15.0, "OSM - as it is"),
+        ({"roof:levels": ["5"]}, 5, 15.0, "OSM - as it is"),
+        # A measured height says more than an attic tagged without `building:levels`
+        ({"building:levels": [None], "roof:levels": ["1"], "height": ["12"]}, 4, 12.0, "CEA Assumption"),
+        ({"building:levels": ["1.11.1"]}, 3, 9.0, "CEA Assumption"),
+    ])
+    def test_assign_attributes_roof_levels_and_malformed_tags(self, columns, floors, height, reference):
+        shapefile = gpd.GeoDataFrame({"building": ["yes"], **columns}, geometry=[BUILDING_A], crs="EPSG:4326")
+        result = zone_helper.assign_attributes(shapefile, None, None, 3.0, 1, key="B")
+        assert result["floors_ag"].iloc[0] == floors
+        assert result["height_ag"].iloc[0] == height
+        assert result["reference"].iloc[0] == reference
 
     def test_surroundings_clean_attributes_keeps_roof_levels_without_building_levels(self):
         shapefile = gpd.GeoDataFrame(
@@ -541,16 +604,36 @@ class TestDashboardRoutes:
         surroundings_helper.geometry_extractor_osm(locator, config, use_cache=False)
         assert captured == [("overture", False), ("overture", False)]
 
-    def test_create_scenario_defaults_building_source_to_overture(self):
-        form = project_api.CreateScenario(
+    def _scenario_form(self):
+        return project_api.CreateScenario(
             scenario_name="test",
             database="CH",
             user_zone=project_api.GENERATE_ZONE_CEA,
             user_surroundings=project_api.GENERATE_SURROUNDINGS_CEA,
-            generate_zone=json.dumps({"type": "FeatureCollection", "features": []}),
+            generate_zone=gpd.GeoSeries([SITE_WGS84]).to_json(),
             generate_surroundings=50,
             weather="Zug.epw",
             terrain=project_api.GENERATE_TERRAIN_CEA,
             street=project_api.EMTPY_GEOMETRY,
         )
-        assert form.building_source == "overture"
+
+    def test_create_scenario_defaults_building_source_to_overture(self):
+        assert self._scenario_form().building_source == "overture"
+
+    def test_create_scenario_maps_source_outage_to_503(self, tmp_path, monkeypatch):
+        projects = tmp_path / "project"
+        projects.mkdir()
+        monkeypatch.setattr(project_api, "secure_path", lambda path: path)
+        monkeypatch.setattr(
+            overture_source,
+            "_fetch_overture_layer",
+            fake_overture_layer({"building": BuildingSourceUnavailableError("S3 timeout")}),
+        )
+        limits = SimpleNamespace(num_scenarios=None, num_buildings=None)
+
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(project_api.create_new_scenario(str(projects), self._scenario_form(), limits))
+
+        assert exc.value.status_code == 503
+        assert "S3 timeout" in exc.value.detail
+        assert os.listdir(projects) == []

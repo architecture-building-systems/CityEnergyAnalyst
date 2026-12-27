@@ -5,6 +5,7 @@ NOTE: ADD YOUR SCRIPT'S DOCUMENTATION HERE (what, why, include literature refere
 
 import math
 import os
+import re
 import warnings
 from typing import Union
 
@@ -53,20 +54,21 @@ def parse_building_floors(floors):
     :param str floors: String representation of number of floors from OSM
     :return: Number of floors as a float or NaN
     """
-    import re
     try:
         parsed_floors = float(floors)  # Try casting string to float
     except ValueError:
-        separators = [',', ';']  # Try matching with different separators
-        separated_values = r'^(?:\d+(?:\.\d+)?(?:{separator}\s?)?)+$'
-        for separator in separators:
-            match = re.match(separated_values.format(
-                separator=separator), floors)
-            if match:
-                return max([float(x.strip() or 0) for x in floors.split(separator)])
+        for separator in (',', ';'):  # Try matching with different separators
+            if separator not in floors:
+                continue
+            tokens = [token.strip() for token in floors.split(separator)]
+            if tokens[-1] == '':  # Allow a trailing separator, e.g. `1,`
+                tokens.pop()
+            # Match each token separately, so that malformed tags are rejected in linear time
+            if tokens and all(re.fullmatch(r'\d+(?:\.\d+)?', token) for token in tokens):
+                return max(float(token) for token in tokens)
         return np.nan
     else:
-        return parsed_floors
+        return parsed_floors if math.isfinite(parsed_floors) else np.nan
 
 
 def assign_attributes(shapefile, buildings_height, buildings_floors, buildings_height_below_ground,
@@ -109,7 +111,10 @@ def assign_attributes(shapefile, buildings_height, buildings_floors, buildings_h
             )
         else:
             raw_levels = pd.Series(np.nan, index=shapefile.index, dtype=float)
-        has_levels = raw_levels.notna() & (raw_levels > 0)
+        # Roof levels count as measured storeys too, but on their own (no `building:levels` tag) they say
+        # less about the building than a measured height does, so the height wins in that case.
+        levels_sum = raw_levels.clip(lower=0).fillna(0) + shapefile['roof:levels']
+        has_levels = (levels_sum > 0) & (raw_levels.notna() | ~has_height)
 
         # A building part that starts above the ground (`min_height` in metres, or `building:min_level`
         # skipped levels) is modelled as a void deck: the open height beneath it. `height_ag` stays the
@@ -121,14 +126,14 @@ def assign_attributes(shapefile, buildings_height, buildings_floors, buildings_h
         skipped_levels = min_level.where(min_level > 0, (void_height / constants.H_F).round()).astype(int)
 
         # get the median from the area using only rows with measured levels
-        data_floors_sum = (raw_levels + shapefile['roof:levels']).where(has_levels)
+        data_floors_sum = levels_sum.where(has_levels)
         if data_floors_sum.notna().any():
             data_osm_floors_joined = math.ceil(np.nanmedian(data_floors_sum))  # median so we get close to the worse case
         else:
             data_osm_floors_joined = N_FLOORS_ASSUMPTION
 
         # Check which attributes source has (sometimes it does not have any) and indicate the data source
-        if 'building:levels' not in list_of_columns or not has_levels.any():
+        if not has_levels.any():
             shapefile['reference'] = ["CEA Assumption"] * no_buildings
             if 'height' not in list_of_columns or not has_height.any():
                 floors_total = pd.Series(N_FLOORS_ASSUMPTION, index=shapefile.index, dtype=float)

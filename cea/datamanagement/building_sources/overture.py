@@ -1,5 +1,6 @@
 """Overture Maps building footprint adapter backed by cloud-hosted GeoParquet."""
 
+import glob
 import hashlib
 import logging
 import math
@@ -25,6 +26,8 @@ REQUEST_TIMEOUT_S = 60
 RELEASE_CACHE_TTL_S = 86400  # 24 hours
 OVERTURE_RELEASE_ENV = "OVERTURE_RELEASE"
 DISABLE_CACHE_ENV = "CEA_DISABLE_OVERTURE_CACHE"
+# Bump when cached files written by earlier code must not be reused
+CACHE_VERSION = "v2"
 _PARENT_INHERITED_COLUMNS = ("class", "subtype", "names")
 
 _release_lock = threading.Lock()
@@ -81,7 +84,7 @@ def _cache_path(
     bbox: tuple[float, float, float, float],
     release: str | None,
 ) -> str:
-    cache_root = os.path.join(os.path.expanduser("~"), ".cache", "cea", "overture")
+    cache_root = os.path.join(os.path.expanduser("~"), ".cache", "cea", "overture", CACHE_VERSION)
     key = f"{release or 'latest'}|{overture_type}|{bbox}"
     digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
     return os.path.join(cache_root, f"{overture_type}_{digest}.parquet")
@@ -106,6 +109,20 @@ def _write_cached_parquet(path: str, gdf: gpd.GeoDataFrame) -> None:
         pass
 
 
+def _clear_unversioned_cache(path: str) -> None:
+    """Delete cache files written directly in the ``overture`` folder, before it had version folders.
+
+    Those files may miss buildings at the edges of the requested area.
+    """
+    overture_folder = os.path.dirname(os.path.dirname(path))
+    for old_file in glob.glob(os.path.join(glob.escape(overture_folder), "building_*.parquet")):
+        try:
+            os.remove(old_file)
+        except OSError as exc:
+            # Harmless: files outside the version folder are never read
+            logger.debug("Could not delete old Overture cache file %s (%s)", old_file, exc)
+
+
 def _fetch_overture_layer(
     overture_type: str,
     bbox: tuple[float, float, float, float],
@@ -118,6 +135,7 @@ def _fetch_overture_layer(
     query_bbox = _outward_bbox(bbox) if cache_enabled else bbox
     path = _cache_path(overture_type, query_bbox, release) if cache_enabled else None
     if path is not None:
+        _clear_unversioned_cache(path)
         cached = _read_cached_parquet(path)
         if cached is not None:
             return cached
@@ -204,14 +222,8 @@ class OvertureBuildingSource(BuildingSourceAdapter):
             return None
         if not buildings["has_parts"].fillna(False).astype(bool).any():
             return None
-        try:
-            return self._fetch_clipped("building_part", polygon)
-        except BuildingSourceUnavailableError as exc:
-            logger.warning(
-                "Could not fetch Overture building_part layer (%s); continuing with building footprints only.",
-                exc,
-            )
-            return None
+        # An outage here must raise: footprints alone would silently simplify the geometry
+        return self._fetch_clipped("building_part", polygon)
 
     def _merge_parts(
         self,

@@ -68,11 +68,9 @@ class OsmBuildingSource(BuildingSourceAdapter):
         with _overpass_timeout(self.timeout_s):
             try:
                 return osmnx.features_from_polygon(polygon=polygon, tags={"building": ["part"]})
-            except (
-                InsufficientResponseError,
-                ResponseStatusCodeError,
-                requests.RequestException,
-                TimeoutError,
-                ConnectionError,
-            ):
-                return None
+            except InsufficientResponseError:
+                return None  # no building parts in the area
+            except (ResponseStatusCodeError, requests.RequestException, TimeoutError, ConnectionError) as exc:
+                raise BuildingSourceUnavailableError(
+                    f"OpenStreetMap (Overpass) building parts request failed: {exc}"
+                ) from exc
