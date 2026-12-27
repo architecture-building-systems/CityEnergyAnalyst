@@ -384,8 +384,10 @@ class TestZoneAndSurroundingsWithOverture:
         # Roof levels alone are a measurement, with or without a `building:levels` column
         ({"building:levels": ["0"], "roof:levels": ["5"]}, 5, 15.0, "OSM - as it is"),
         ({"roof:levels": ["5"]}, 5, 15.0, "OSM - as it is"),
-        # A measured height says more than an attic tagged without `building:levels`
+        # A measured height says more than an attic tagged without a positive `building:levels`
         ({"building:levels": [None], "roof:levels": ["1"], "height": ["12"]}, 4, 12.0, "CEA Assumption"),
+        ({"building:levels": ["0"], "roof:levels": ["1"], "height": ["12"]}, 4, 12.0, "CEA Assumption"),
+        ({"building:levels": ["3"], "roof:levels": ["1"], "height": ["15"]}, 4, 15.0, "OSM - as it is"),
         ({"building:levels": ["1.11.1"]}, 3, 9.0, "CEA Assumption"),
     ])
     def test_assign_attributes_roof_levels_and_malformed_tags(self, columns, floors, height, reference):

@@ -111,10 +111,10 @@ def assign_attributes(shapefile, buildings_height, buildings_floors, buildings_h
             )
         else:
             raw_levels = pd.Series(np.nan, index=shapefile.index, dtype=float)
-        # Roof levels count as measured storeys too, but on their own (no `building:levels` tag) they say
+        # Roof levels count as measured storeys too, but on their own (`building:levels` missing or 0) they say
         # less about the building than a measured height does, so the height wins in that case.
         levels_sum = raw_levels.clip(lower=0).fillna(0) + shapefile['roof:levels']
-        has_levels = (levels_sum > 0) & (raw_levels.notna() | ~has_height)
+        has_levels = (levels_sum > 0) & ((raw_levels > 0) | ~has_height)
 
         # A building part that starts above the ground (`min_height` in metres, or `building:min_level`
         # skipped levels) is modelled as a void deck: the open height beneath it. `height_ag` stays the
