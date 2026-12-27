@@ -6,7 +6,7 @@ import shutil
 import tempfile
 import traceback
 from contextlib import asynccontextmanager
-from typing import Dict, Any, Optional, List, Union
+from typing import Dict, Any, Optional, List, Union, Literal
 
 import geopandas
 import pandas as pd
@@ -68,6 +68,7 @@ class CreateScenario(BaseModel):
     weather: Union[str, UploadFile]
     terrain: Union[str, UploadFile]
     street: Union[str, UploadFile]
+    building_source: Literal["overture", "osm", "auto"] = "overture"
 
     @staticmethod
     async def _get_file_path(file: Union[str, UploadFile], directory: str, filename: str) -> str:
@@ -395,6 +396,7 @@ async def create_new_scenario(cea_project: CEAProject, scenario_form: Annotated[
             locator.ensure_parent_folder_exists(site_path)
             site_df.to_file(site_path)
             # Generate using zone helper
+            config.zone_helper.source = scenario_form.building_source
             from cea.datamanagement.zone_helper import main as zone_helper
             zone_helper(config)
 
@@ -444,6 +446,7 @@ async def create_new_scenario(cea_project: CEAProject, scenario_form: Annotated[
         if scenario_form.should_generate_surroundings():
             # Generate using surroundings helper
             config.surroundings_helper.buffer = scenario_form.generate_surroundings
+            config.surroundings_helper.source = scenario_form.building_source
 
             from cea.datamanagement.surroundings_helper import main as surroundings_helper
             surroundings_helper(config)

@@ -1,0 +1,75 @@
+"""OpenStreetMap building footprint adapter backed by osmnx / Overpass API."""
+
+from contextlib import contextmanager
+
+import geopandas as gpd
+import osmnx
+import requests
+from osmnx._errors import InsufficientResponseError, ResponseStatusCodeError
+from shapely.geometry.base import BaseGeometry
+
+from cea.datamanagement.building_sources.base import (
+    BuildingSourceAdapter,
+    BuildingSourceUnavailableError,
+    NoBuildingsFoundError,
+)
+
+
+@contextmanager
+def _overpass_timeout(timeout_s: int | None):
+    """Temporarily override ``osmnx.settings.requests_timeout``."""
+    if timeout_s is None:
+        yield
+        return
+
+    previous = getattr(osmnx.settings, "requests_timeout", None)
+    osmnx.settings.requests_timeout = timeout_s
+    try:
+        yield
+    finally:
+        if previous is not None:
+            osmnx.settings.requests_timeout = previous
+
+
+class OsmBuildingSource(BuildingSourceAdapter):
+    """Adapter for OpenStreetMap building footprints via ``osmnx.features_from_polygon``.
+
+    Calls ``osmnx.features_from_polygon`` on the module directly so tests patching
+    ``osmnx.features_from_polygon`` continue to intercept requests.
+    """
+
+    name = "osm"
+    label = "OSM"
+
+    def __init__(self, *, timeout_s: int | None = None):
+        self.timeout_s = timeout_s
+
+    def _fetch_raw_buildings(self, polygon: BaseGeometry) -> gpd.GeoDataFrame:
+        with _overpass_timeout(self.timeout_s):
+            try:
+                return osmnx.features_from_polygon(polygon=polygon, tags={"building": True})
+            except InsufficientResponseError as exc:
+                raise NoBuildingsFoundError(
+                    "No OpenStreetMap buildings found within the given polygon."
+                ) from exc
+            except (ResponseStatusCodeError, requests.RequestException, TimeoutError, ConnectionError) as exc:
+                raise BuildingSourceUnavailableError(
+                    f"OpenStreetMap (Overpass) request failed: {exc}"
+                ) from exc
+
+    def _fetch_raw_parts(
+        self,
+        polygon: BaseGeometry,
+        buildings: gpd.GeoDataFrame,
+    ) -> gpd.GeoDataFrame | None:
+        with _overpass_timeout(self.timeout_s):
+            try:
+                return osmnx.features_from_polygon(polygon=polygon, tags={"building": ["part"]})
+            except (
+                InsufficientResponseError,
+                ResponseStatusCodeError,
+                requests.RequestException,
+                TimeoutError,
+                ConnectionError,
+            ):
+                return None

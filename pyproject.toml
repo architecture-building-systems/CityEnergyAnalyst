@@ -29,6 +29,7 @@ dependencies = [
     "pyarrow",
     "libpysal",
     "osmnx>=2.0.0",
+    "overturemaps",
     "pvlib",
     # Does not exist in pypi
     # "pythonocc-core",
@@ -183,6 +184,7 @@ pvlib = "*" # has optional C extensions for solar calculations
 # Pure Python packages (conda-forge for unified dependency resolution)
 libpysal = "*"
 osmnx = ">=2.0.0"
+overturemaps = "*"
 
 # System dependencies with native libraries (fetch from conda-forge)
 fiona = "*"
