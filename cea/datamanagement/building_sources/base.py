@@ -131,6 +131,7 @@ class FallbackBuildingSource(BuildingSource):
         geometry_only: bool = False,
     ) -> BuildingFetchResult:
         last_error: Exception | None = None
+        unavailable_error: BuildingSourceUnavailableError | None = None
         for index, source in enumerate(self.sources):
             try:
                 return source.fetch(
@@ -140,6 +141,8 @@ class FallbackBuildingSource(BuildingSource):
                 )
             except (BuildingSourceUnavailableError, NoBuildingsFoundError) as exc:
                 last_error = exc
+                if isinstance(exc, BuildingSourceUnavailableError) and unavailable_error is None:
+                    unavailable_error = exc
                 if index + 1 < len(self.sources):
                     next_source = self.sources[index + 1]
                     logger.warning(
@@ -149,6 +152,9 @@ class FallbackBuildingSource(BuildingSource):
                         exc,
                         next_source.label,
                     )
+        # Preserve an earlier availability outage rather than downgrading it to "no buildings found"
+        if unavailable_error is not None:
+            raise unavailable_error
         assert last_error is not None
         raise last_error
 

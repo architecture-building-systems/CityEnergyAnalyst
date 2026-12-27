@@ -2,6 +2,7 @@
 
 import hashlib
 import logging
+import math
 import os
 import threading
 import time
@@ -60,14 +61,28 @@ def _resolve_release() -> str | None:
     return release
 
 
+def _outward_bbox(
+    bbox: tuple[float, float, float, float],
+    decimals: int = 5,
+) -> tuple[float, float, float, float]:
+    """Round bounds outward to ``decimals`` so the fetched envelope covers every key sharing it."""
+    scale = 10**decimals
+    minx, miny, maxx, maxy = bbox
+    return (
+        max(-180.0, math.floor(minx * scale) / scale),
+        max(-90.0, math.floor(miny * scale) / scale),
+        min(180.0, math.ceil(maxx * scale) / scale),
+        min(90.0, math.ceil(maxy * scale) / scale),
+    )
+
+
 def _cache_path(
     overture_type: str,
     bbox: tuple[float, float, float, float],
     release: str | None,
 ) -> str:
     cache_root = os.path.join(os.path.expanduser("~"), ".cache", "cea", "overture")
-    rounded_bbox = tuple(round(float(v), 5) for v in bbox)
-    key = f"{release or 'latest'}|{overture_type}|{rounded_bbox}"
+    key = f"{release or 'latest'}|{overture_type}|{bbox}"
     digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:24]
     return os.path.join(cache_root, f"{overture_type}_{digest}.parquet")
 
@@ -100,7 +115,8 @@ def _fetch_overture_layer(
 ) -> gpd.GeoDataFrame:
     """Fetch a raw Overture layer for ``bbox`` (EPSG:4326), with optional local parquet cache."""
     cache_enabled = use_cache and not os.environ.get(DISABLE_CACHE_ENV)
-    path = _cache_path(overture_type, bbox, release) if cache_enabled else None
+    query_bbox = _outward_bbox(bbox) if cache_enabled else bbox
+    path = _cache_path(overture_type, query_bbox, release) if cache_enabled else None
     if path is not None:
         cached = _read_cached_parquet(path)
         if cached is not None:
@@ -111,7 +127,7 @@ def _fetch_overture_layer(
 
         gdf = overture_core.geodataframe(
             overture_type,
-            bbox=bbox,
+            bbox=query_bbox,
             release=release,
             connect_timeout=CONNECT_TIMEOUT_S,
             request_timeout=REQUEST_TIMEOUT_S,
@@ -248,6 +264,8 @@ class OvertureBuildingSource(BuildingSourceAdapter):
                 floors = floors.where(~missing, (height / constants.H_F).round().clip(lower=1))
             out["building:levels"] = floors
 
+        # Overture preserves OSM `building:levels` and `building:min_level` verbatim
+        # (`num_floors` already includes skipped levels beneath a raised part).
         min_floor = _numeric_series_if_present(gdf, "min_floor")
         if min_floor is not None:
             out["building:min_level"] = min_floor

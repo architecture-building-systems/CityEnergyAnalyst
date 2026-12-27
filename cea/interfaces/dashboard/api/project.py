@@ -393,10 +393,10 @@ async def create_new_scenario(cea_project: CEAProject, scenario_form: Annotated[
             site_path = locator.get_site_polygon()
             locator.ensure_parent_folder_exists(site_path)
             site_df.to_file(site_path)
-            # Generate using zone helper
+            # Generate using zone helper (disable host-level Overture disk cache in non-local mode)
             config.zone_helper.source = scenario_form.building_source
-            from cea.datamanagement.zone_helper import main as zone_helper
-            zone_helper(config)
+            from cea.datamanagement.zone_helper import zone_helper
+            zone_helper(locator, config, use_cache=settings.local)
 
             # Ensure that zone exists
             zone_df = geopandas.read_file(locator.get_zone_geometry())
@@ -442,12 +442,12 @@ async def create_new_scenario(cea_project: CEAProject, scenario_form: Annotated[
 
     async def create_surroundings(scenario_form, zone_df, locator):
         if scenario_form.should_generate_surroundings():
-            # Generate using surroundings helper
+            # Generate using surroundings helper (disable host-level Overture disk cache in non-local mode)
             config.surroundings_helper.buffer = scenario_form.generate_surroundings
             config.surroundings_helper.source = scenario_form.building_source
 
-            from cea.datamanagement.surroundings_helper import main as surroundings_helper
-            surroundings_helper(config)
+            from cea.datamanagement.surroundings_helper import geometry_extractor_osm
+            geometry_extractor_osm(locator, config, use_cache=settings.local)
         elif scenario_form.user_surroundings == EMTPY_GEOMETRY:
             # Generate empty surroundings
             surroundings_df = generate_empty_surroundings(zone_df.crs)

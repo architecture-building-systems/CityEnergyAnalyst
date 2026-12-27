@@ -84,18 +84,32 @@ def assign_attributes(shapefile, buildings_height, buildings_floors, buildings_h
         print('Note that CEA assumes the floor height is 3 meters. '
               'Modify before proceeding with any simulations.')
 
-        # Make sure relevant OSM parameters (if available) are passed as numbers, not strings
-        OSM_HEIGHT_COLUMNS = ['min_height', 'height']
-        OSM_FLOOR_COLUMNS = ['building:min_level', 'building:levels', 'roof:levels']
-        for column in OSM_HEIGHT_COLUMNS + OSM_FLOOR_COLUMNS:
+        # Preserve missing-value masks on `height` and `building:levels` so missing rows
+        # receive the median and are labelled as estimated rather than coerced to 0.
+        for column in ('min_height', 'building:min_level', 'roof:levels'):
             if column in shapefile.columns:
                 shapefile[column] = pd.to_numeric(shapefile[column], errors='coerce').fillna(0)
-
-                if column in OSM_FLOOR_COLUMNS:
-                    # Ensure floor numbers are integers
+                if column != 'min_height':
                     shapefile[column] = shapefile[column].astype(int)
             else:
                 shapefile[column] = 0
+
+        raw_height = (
+            pd.to_numeric(shapefile['height'], errors='coerce')
+            if 'height' in list_of_columns
+            else pd.Series(np.nan, index=shapefile.index, dtype=float)
+        )
+        has_height = raw_height.notna() & (raw_height > 0)
+
+        if 'building:levels' in list_of_columns:
+            raw_levels = pd.Series(
+                [parse_building_floors(x) if pd.notna(x) else np.nan for x in shapefile['building:levels']],
+                index=shapefile.index,
+                dtype=float,
+            )
+        else:
+            raw_levels = pd.Series(np.nan, index=shapefile.index, dtype=float)
+        has_levels = raw_levels.notna() & (raw_levels > 0)
 
         # A building part that starts above the ground (`min_height` in metres, or `building:min_level`
         # skipped levels) is modelled as a void deck: the open height beneath it. `height_ag` stays the
@@ -106,58 +120,47 @@ def assign_attributes(shapefile, buildings_height, buildings_floors, buildings_h
         void_height = min_height.where(min_height > 0, min_level * constants.H_F).astype(float)
         skipped_levels = min_level.where(min_level > 0, (void_height / constants.H_F).round()).astype(int)
 
-        # get the median from the area
-        data_floors_sum = [x + y for x, y in zip([parse_building_floors(x) for x in shapefile['building:levels']],
-                                                 [parse_building_floors(y) for y in shapefile['roof:levels']])]
-        data_floors_sum_with_nan = [np.nan if x < 1.0 else x for x in data_floors_sum]
-        if not np.all(np.isnan(data_floors_sum_with_nan)):
-            data_osm_floors_joined = math.ceil(np.nanmedian(data_floors_sum_with_nan))  # median so we get close to the worse case
+        # get the median from the area using only rows with measured levels
+        data_floors_sum = (raw_levels + shapefile['roof:levels']).where(has_levels)
+        if data_floors_sum.notna().any():
+            data_osm_floors_joined = math.ceil(np.nanmedian(data_floors_sum))  # median so we get close to the worse case
         else:
             data_osm_floors_joined = N_FLOORS_ASSUMPTION
 
-        # Check which attributes OSM has (sometimes it does not have any) and indicate the data source
-        if 'building:levels' not in list_of_columns or pd.isnull(shapefile['building:levels']).all():
-            # if 'building:levels' is not in the database, make an assumption
-            # if 'building:levels' are all NaN, make an assumption
+        # Check which attributes source has (sometimes it does not have any) and indicate the data source
+        if 'building:levels' not in list_of_columns or not has_levels.any():
             shapefile['reference'] = ["CEA Assumption"] * no_buildings
-            # fill in missing data in OSM files with assumed floor-to-floor height
-            if 'height' not in list_of_columns:
-                shapefile['building:levels'] = [N_FLOORS_ASSUMPTION] * no_buildings
-                shapefile['height'] = shapefile['building:levels'] * constants.H_F
+            if 'height' not in list_of_columns or not has_height.any():
+                floors_total = pd.Series(N_FLOORS_ASSUMPTION, index=shapefile.index, dtype=float)
+                height_resolved = floors_total * constants.H_F
             else:
-                shapefile['building:levels'] = shapefile['height'] / constants.H_F - shapefile['roof:levels']
-        elif 'height' in list_of_columns:
-            # if both the 'building:levels' and the building 'height' are available, take them from source
-            shapefile['reference'] = [f"{source_label} - as it is" if x else f"{source_label} - median values of all buildings" for x in
-                                      (~shapefile['building:levels'].isna()) | (shapefile['height'] > 0)]
-            # fill in missing data in source files with assumed floor-to-floor height
-            shapefile['building:levels'] = shapefile['building:levels'].where(
-                ~shapefile['building:levels'].isna(), shapefile['height'] / constants.H_F - shapefile['roof:levels'])
-            shapefile['height'] = shapefile['height'].where(
-                ~shapefile['height'].isna(),
-                shapefile['building:levels'] * constants.H_F + shapefile['roof:levels'] * constants.H_F)
+                floors_from_height = (raw_height / constants.H_F).where(has_height)
+                median_h_floors = math.ceil(np.nanmedian(floors_from_height))
+                floors_total = floors_from_height.fillna(median_h_floors)
+                height_resolved = raw_height.where(has_height, floors_total * constants.H_F)
         else:
-            # if only the 'building:levels' are available, take them from source
-            shapefile['reference'] = [f"{source_label} - as it is" if x else f"{source_label} - median values of all buildings" for x in
-                                      ~shapefile['building:levels'].isna()]
-            shapefile['height'] = shapefile[['building:levels', 'roof:levels']].sum(axis=1) * constants.H_F
+            has_measured = has_levels | has_height
+            shapefile['reference'] = [
+                f"{source_label} - as it is" if ok else f"{source_label} - median values of all buildings"
+                for ok in has_measured
+            ]
+            floors_total = data_floors_sum.where(has_levels, (raw_height / constants.H_F).where(has_height))
+            floors_total = floors_total.fillna(data_osm_floors_joined)
+            height_resolved = raw_height.where(has_height, np.nan)
+
+        shapefile['building:levels'] = floors_total
+        shapefile['height'] = height_resolved
 
         # `building:levels` of a part counts the levels skipped beneath it, which CEA does not enclose
-        shapefile["floors_ag"] = [int(x) if not np.isnan(x) else data_osm_floors_joined for x in
-                                  shapefile['building:levels'] + shapefile['roof:levels']]
-        shapefile["floors_ag"] = (shapefile["floors_ag"] - skipped_levels).clip(lower=1)
+        shapefile["floors_ag"] = (floors_total.astype(int) - skipped_levels).clip(lower=1)
 
         if 'height' in list_of_columns:
-            #  Replaces 'nan' values with CEA assumption
-            shapefile["height_ag"] = shapefile["height"].fillna(
+            # Replaces 'nan' values with floor-based height
+            shapefile["height_ag"] = height_resolved.fillna(
                 shapefile["floors_ag"] * constants.H_F + void_height).astype(float)
-            #  Replaces values of height = 0 with CEA assumption
-            # TODO: Check whether buildings with height between 0 and 1 meter are actually mostly underground
-            #  These might not be errors, but rather partially or fully underground buildings. This should be verified.
-            #  Also, the radiation script cannot process buildings with height 0 m at the moment.
-            #  Once the radiation script can process underground buildings, this step might need to be revised.
+            # Replaces values of height <= 0 with floor-based height
             shapefile["height_ag"] = shapefile["height_ag"].where(
-                shapefile["height_ag"] != 0, shapefile["floors_ag"] * constants.H_F + void_height).astype(float)
+                shapefile["height_ag"] > 0, shapefile["floors_ag"] * constants.H_F + void_height).astype(float)
         else:
             shapefile["height_ag"] = shapefile["floors_ag"] * constants.H_F + void_height
 
@@ -373,11 +376,12 @@ def fix_overlapping_geoms(buildings, zone):
     return buildings
 
 
-def zone_helper(locator, config):
+def zone_helper(locator, config, *, use_cache: bool = True):
     """
     This script gets a polygon and calculates the zone.shp and the occupancy.dbf and age.dbf inputs files for CEA
     :param locator:
     :param config:
+    :param use_cache: Whether the building provider may reuse a local disk cache.
     :return:
     """
     # local variables:
@@ -400,7 +404,7 @@ def zone_helper(locator, config):
     zone_df = polygon_to_zone(buildings_floors, buildings_floors_below_ground, buildings_height,
                               buildings_height_below_ground,
                               fix_overlapping, include_building_parts,
-                              poly, source=source)
+                              poly, source=source, use_cache=use_cache)
 
     # USE_A zone.shp file contents to get the contents of occupancy.dbf and age.dbf
     typology_df = calculate_typology_file(
@@ -560,10 +564,10 @@ def calculate_age(zone_df, year_construction):
 
 
 def polygon_to_zone(buildings_floors, buildings_floors_below_ground, buildings_height, buildings_height_below_ground,
-                    fix_overlapping, include_building_parts, poly, source="auto"):
+                    fix_overlapping, include_building_parts, poly, source="auto", use_cache: bool = True):
 
     # get all footprints in the district from the selected source (auto: OSM -> Overture fallback)
-    fetched = get_building_source(source).fetch(
+    fetched = get_building_source(source, use_cache=use_cache).fetch(
         poly['geometry'].values[0],
         include_parts=include_building_parts,
     )

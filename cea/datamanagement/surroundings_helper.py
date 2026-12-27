@@ -87,20 +87,18 @@ def clean_attributes(shapefile, key, source_label="OSM"):
     if 'roof:levels' not in list_of_columns:
         shapefile['roof:levels'] = 0
 
-    if 'building:levels' in list_of_columns:
-        levels = pd.Series(
-            [parse_building_floors(x) for x in shapefile['building:levels'].fillna(0)],
-            index=shapefile.index,
-            dtype=float,
-        )
-        roof_levels = pd.Series(
-            [parse_building_floors(x) for x in shapefile['roof:levels'].fillna(0)],
-            index=shapefile.index,
-            dtype=float,
-        )
-        floors_from_levels = (levels + roof_levels).where(lambda s: s >= 1.0)
-    else:
-        floors_from_levels = pd.Series(np.nan, index=shapefile.index, dtype=float)
+    raw_levels = (
+        shapefile['building:levels'].fillna(0)
+        if 'building:levels' in list_of_columns
+        else pd.Series(0, index=shapefile.index, dtype=float)
+    )
+    levels = pd.Series([parse_building_floors(x) for x in raw_levels], index=shapefile.index, dtype=float)
+    roof_levels = pd.Series(
+        [parse_building_floors(x) for x in shapefile['roof:levels'].fillna(0)],
+        index=shapefile.index,
+        dtype=float,
+    )
+    floors_from_levels = (levels + roof_levels).where(lambda s: s >= 1.0)
 
     measured_floors = floors_from_levels.where(floors_from_levels.notna(), height_floors)
     has_measured = measured_floors.notna() | valid_height
@@ -173,7 +171,7 @@ def erase_no_surrounding_areas(all_surroundings, zone, area_with_buffer):
     return relevant_surroundings.copy()
 
 
-def geometry_extractor_osm(locator, config):
+def geometry_extractor_osm(locator, config, *, use_cache: bool = True):
     """this is where the action happens if it is more than a few lines in ``main``.
     NOTE: ADD YOUR SCRIPT'S DOCUMENTATION HERE (how)
     NOTE: RENAME THIS FUNCTION (SHOULD PROBABLY BE THE SAME NAME AS THE MODULE)
@@ -197,7 +195,7 @@ def geometry_extractor_osm(locator, config):
     print("Getting building footprints")
     area_with_buffer_polygon = area_with_buffer.to_crs(get_geographic_coordinate_system()).geometry.values[0]
     try:
-        fetched = get_building_source(source).fetch(area_with_buffer_polygon)
+        fetched = get_building_source(source, use_cache=use_cache).fetch(area_with_buffer_polygon)
     except NoBuildingsFoundError:
         print('No buildings were found within range based on buffer parameter.')
         result = generate_empty_surroundings(zone.crs)

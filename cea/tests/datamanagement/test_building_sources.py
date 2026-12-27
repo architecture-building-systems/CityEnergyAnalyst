@@ -131,6 +131,39 @@ class TestAutoFallback:
         assert result.source_label == "Overture"
         assert len(result.gdf) == 2
 
+    def test_auto_preserves_unavailable_error_when_fallback_is_empty(self, monkeypatch):
+        err = ResponseStatusCodeError("503 Service Unavailable")
+        fake_ov = fake_overture_layer({"building": overture_buildings([OUTSIDE_POLYGON_IN_BBOX])})
+
+        monkeypatch.setattr(osmnx, "features_from_polygon", fake_features_from_polygon([err]))
+        monkeypatch.setattr(overture_source, "_fetch_overture_layer", fake_ov)
+
+        with pytest.raises(BuildingSourceUnavailableError, match="503"):
+            get_building_source("auto").fetch(SITE_WGS84)
+
+    def test_surroundings_helper_does_not_write_empty_file_on_unavailable_error(self, tmp_path, monkeypatch):
+        config = cea.config.Configuration(cea.config.DEFAULT_CONFIG)
+        config.project = str(tmp_path)
+        config.scenario_name = "baseline"
+        config.surroundings_helper.source = "auto"
+
+        locator = InputLocator(config.scenario)
+        os.makedirs(locator.get_building_geometry_folder(), exist_ok=True)
+        gpd.GeoDataFrame({"name": ["B1000"]}, geometry=[BUILDING_A], crs="EPSG:4326").to_crs(UTM32N).to_file(
+            locator.get_zone_geometry()
+        )
+        err = ResponseStatusCodeError("503 Service Unavailable")
+        monkeypatch.setattr(osmnx, "features_from_polygon", fake_features_from_polygon([err]))
+        monkeypatch.setattr(
+            overture_source,
+            "_fetch_overture_layer",
+            fake_overture_layer({"building": overture_buildings([OUTSIDE_POLYGON_IN_BBOX])}),
+        )
+
+        with pytest.raises(BuildingSourceUnavailableError):
+            surroundings_helper.main(config)
+        assert not os.path.exists(locator.get_surroundings_geometry())
+
 
 class TestOvertureProvider:
     def test_clips_bbox_results_to_exact_polygon(self, monkeypatch):
@@ -212,6 +245,33 @@ class TestOvertureProvider:
         with pytest.raises(NoBuildingsFoundError):
             OvertureBuildingSource().fetch(SITE_WGS84)
 
+    def test_outward_bbox_covers_original_bounds_and_matches_cache_key(self):
+        bbox = (8.513012, 47.175512, 8.515518, 47.178018)
+        outward = overture_source._outward_bbox(bbox)
+        assert outward[0] <= bbox[0]
+        assert outward[1] <= bbox[1]
+        assert outward[2] >= bbox[2]
+        assert outward[3] >= bbox[3]
+        assert overture_source._outward_bbox((8.513011, 47.175511, 8.515519, 47.178019)) == outward
+
+    def test_fetch_overture_layer_passes_outward_bbox_when_cached(self, tmp_path, monkeypatch):
+        import overturemaps.core as overture_core
+
+        captured = {}
+
+        def fake_gdf(overture_type, bbox, **kwargs):
+            captured["bbox"] = bbox
+            return gpd.GeoDataFrame(geometry=[BUILDING_A], crs="EPSG:4326")
+
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.delenv(overture_source.DISABLE_CACHE_ENV, raising=False)
+        monkeypatch.setattr(overture_core, "geodataframe", fake_gdf)
+
+        bbox = (8.513012, 47.175512, 8.515518, 47.178018)
+        expected = overture_source._outward_bbox(bbox)
+        overture_source._fetch_overture_layer("building", bbox, release="2026-12-16.0", use_cache=True)
+        assert captured["bbox"] == expected
+
 
 class TestZoneAndSurroundingsWithOverture:
     def test_zone_helper_end_to_end_overture_subtype_and_provenance(self, tmp_path, monkeypatch):
@@ -251,6 +311,37 @@ class TestZoneAndSurroundingsWithOverture:
         assert list(zone["use_type1"]) == ["SINGLE_RES", "SCHOOL", "PARKING"]
         assert list(zone["floors_ag"]) == [4, 5, 2]
         assert set(zone["reference"]) == {"Overture - as it is"}
+
+    def test_assign_attributes_preserves_missing_measurements_for_median(self):
+        shapefile = gpd.GeoDataFrame(
+            {
+                "building": ["office", "office"],
+                "building:levels": [4.0, np.nan],
+                "height": [12.0, np.nan],
+            },
+            geometry=[BUILDING_A, BUILDING_B],
+            crs="EPSG:4326",
+        )
+        result = zone_helper.assign_attributes(
+            shapefile, None, None, 3.0, 1, key="B", source_label="Overture"
+        )
+        assert list(result["floors_ag"]) == [4, 4]
+        assert list(result["height_ag"]) == [12.0, 12.0]
+        assert list(result["reference"]) == [
+            "Overture - as it is",
+            "Overture - median values of all buildings",
+        ]
+
+    def test_surroundings_clean_attributes_keeps_roof_levels_without_building_levels(self):
+        shapefile = gpd.GeoDataFrame(
+            {"building": ["yes"], "roof:levels": [5]},
+            geometry=[BUILDING_A],
+            crs="EPSG:4326",
+        )
+        result = surroundings_helper.clean_attributes(shapefile, key="CEA", source_label="OSM")
+        assert result["floors_ag"].iloc[0] == 5
+        assert result["height_ag"].iloc[0] == 5 * constants.H_F
+        assert result["REFERENCE"].iloc[0] == "OSM - as it is"
 
     def test_fix_overlapping_geoms_prioritizes_overture_measured_over_imputed(self):
         overlap_a = box(8.5135, 47.1760, 8.5140, 47.1763)
@@ -395,6 +486,60 @@ class TestDashboardRoutes:
             asyncio.run(geometry_api.fetch_buildings(generate=True, polygon=site_path))
         assert exc.value.status_code == 400
         assert "too large" in exc.value.detail
+
+    def test_geometry_buildings_rejects_out_of_range_wgs84_bounds(self, tmp_path, monkeypatch):
+        invalid_lat = box(8.0, 95.0, 8.5, 100.0)
+        site_path = self._site_geojson_file(tmp_path, polygon=invalid_lat)
+        monkeypatch.setattr(geometry_api, "get_settings", lambda: SimpleNamespace(local=False))
+
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(geometry_api.fetch_buildings(generate=True, polygon=site_path))
+        assert exc.value.status_code == 400
+        assert "WGS84" in exc.value.detail
+
+    def test_helpers_forward_use_cache_flag(self, tmp_path, monkeypatch):
+        captured = []
+
+        class FakeSource:
+            def fetch(self, geom, **kwargs):
+                return SimpleNamespace(
+                    gdf=gpd.GeoDataFrame(
+                        {"building": ["yes"], "building:levels": [2]},
+                        geometry=[BUILDING_A],
+                        crs="EPSG:4326",
+                    ),
+                    source_label="Overture",
+                    has_building_parts=False,
+                )
+
+        def fake_get_source(source, *, use_cache=True):
+            captured.append((source, use_cache))
+            return FakeSource()
+
+        monkeypatch.setattr(zone_helper, "get_building_source", fake_get_source)
+        monkeypatch.setattr(surroundings_helper, "get_building_source", fake_get_source)
+
+        config = cea.config.Configuration(cea.config.DEFAULT_CONFIG)
+        config.project = str(tmp_path)
+        config.scenario_name = "baseline"
+        config.zone_helper.source = "overture"
+        config.zone_helper.include_building_parts = False
+        config.zone_helper.fix_overlapping_geometries = False
+        config.surroundings_helper.source = "overture"
+        locator = InputLocator(config.scenario)
+        construction_csv = locator.get_database_archetypes_construction_type()
+        os.makedirs(os.path.dirname(construction_csv), exist_ok=True)
+        pd.DataFrame(
+            {"year_start": [0], "year_end": [2100], "const_type": ["STANDARD1"]}
+        ).to_csv(construction_csv, index=False)
+        os.makedirs(locator.get_building_geometry_folder(), exist_ok=True)
+        gpd.GeoDataFrame({"name": ["site"]}, geometry=[SITE_WGS84], crs="EPSG:4326").to_file(
+            locator.get_site_polygon()
+        )
+
+        zone_helper.zone_helper(locator, config, use_cache=False)
+        surroundings_helper.geometry_extractor_osm(locator, config, use_cache=False)
+        assert captured == [("overture", False), ("overture", False)]
 
     def test_create_scenario_defaults_building_source_to_overture(self):
         form = project_api.CreateScenario(

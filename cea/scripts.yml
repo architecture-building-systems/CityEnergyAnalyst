@@ -675,8 +675,8 @@ Data Management:
 
   - name: surroundings-helper
     label: Surroundings Helper
-    short_description: Query surrounding building geometry from OpenStreetMap
-    description: This Feature queries geometry of surrounding buildings from OpenStreetMap.
+    short_description: Query surrounding building geometry from Overture Maps or OpenStreetMap
+    description: This Feature queries geometry of surrounding buildings from Overture Maps or OpenStreetMap.
     interfaces: [cli, dashboard]
     module: cea.datamanagement.surroundings_helper
     parameters: ['general:scenario', surroundings-helper]
@@ -830,8 +830,8 @@ default:
 
   - name: zone-helper
     label: Zone Helper
-    short_description: Query zone geometry from OpenStreetMap
-    description: Query zone geometry from Open Street Maps
+    short_description: Query zone geometry from Overture Maps or OpenStreetMap
+    description: Query zone geometry from Overture Maps or OpenStreetMap
     interfaces: [cli]
     module: cea.datamanagement.zone_helper
     parameters: ['general:scenario', zone-helper]
