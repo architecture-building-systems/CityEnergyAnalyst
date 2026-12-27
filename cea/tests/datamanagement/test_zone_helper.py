@@ -159,7 +159,7 @@ class TestAssignAttributesFromOsm:
 
     def test_height_only_derives_floors_from_height(self):
         result = _assign(_osm([BUILDING_A], height=["12"]))
-        assert result["reference"].iloc[0] == "CEA Assumption"
+        assert result["reference"].iloc[0] == "OSM - as it is"
         assert result["floors_ag"].iloc[0] == 4
         assert result["height_ag"].iloc[0] == pytest.approx(12.0)
 

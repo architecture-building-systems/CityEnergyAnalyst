@@ -132,9 +132,18 @@ def assign_attributes(shapefile, buildings_height, buildings_floors, buildings_h
         else:
             data_osm_floors_joined = N_FLOORS_ASSUMPTION
 
-        # Check which attributes source has (sometimes it does not have any) and indicate the data source
+        # Indicate the data source per building: `fix_overlapping_geoms` gives measured buildings priority
+        has_measured = has_levels | has_height
+        if has_measured.any():
+            shapefile['reference'] = [
+                f"{source_label} - as it is" if ok else f"{source_label} - median values of all buildings"
+                for ok in has_measured
+            ]
+        else:
+            shapefile['reference'] = "CEA Assumption"
+
+        # Check which attributes source has (sometimes it does not have any)
         if not has_levels.any():
-            shapefile['reference'] = ["CEA Assumption"] * no_buildings
             if 'height' not in list_of_columns or not has_height.any():
                 floors_total = pd.Series(N_FLOORS_ASSUMPTION, index=shapefile.index, dtype=float)
                 height_resolved = floors_total * constants.H_F
@@ -144,11 +153,6 @@ def assign_attributes(shapefile, buildings_height, buildings_floors, buildings_h
                 floors_total = floors_from_height.fillna(median_h_floors)
                 height_resolved = raw_height.where(has_height, floors_total * constants.H_F)
         else:
-            has_measured = has_levels | has_height
-            shapefile['reference'] = [
-                f"{source_label} - as it is" if ok else f"{source_label} - median values of all buildings"
-                for ok in has_measured
-            ]
             floors_total = data_floors_sum.where(has_levels, (raw_height / constants.H_F).where(has_height))
             floors_total = floors_total.fillna(data_osm_floors_joined)
             height_resolved = raw_height.where(has_height, np.nan)

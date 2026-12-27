@@ -385,8 +385,8 @@ class TestZoneAndSurroundingsWithOverture:
         ({"building:levels": ["0"], "roof:levels": ["5"]}, 5, 15.0, "OSM - as it is"),
         ({"roof:levels": ["5"]}, 5, 15.0, "OSM - as it is"),
         # A measured height says more than an attic tagged without a positive `building:levels`
-        ({"building:levels": [None], "roof:levels": ["1"], "height": ["12"]}, 4, 12.0, "CEA Assumption"),
-        ({"building:levels": ["0"], "roof:levels": ["1"], "height": ["12"]}, 4, 12.0, "CEA Assumption"),
+        ({"building:levels": [None], "roof:levels": ["1"], "height": ["12"]}, 4, 12.0, "OSM - as it is"),
+        ({"building:levels": ["0"], "roof:levels": ["1"], "height": ["12"]}, 4, 12.0, "OSM - as it is"),
         ({"building:levels": ["3"], "roof:levels": ["1"], "height": ["15"]}, 4, 15.0, "OSM - as it is"),
         ({"building:levels": ["1.11.1"]}, 3, 9.0, "CEA Assumption"),
     ])
@@ -396,6 +396,27 @@ class TestZoneAndSurroundingsWithOverture:
         assert result["floors_ag"].iloc[0] == floors
         assert result["height_ag"].iloc[0] == height
         assert result["reference"].iloc[0] == reference
+
+    def test_height_only_building_keeps_footprint_over_taller_estimated_one(self):
+        measured = box(8.5135, 47.1760, 8.5140, 47.1763)
+        estimated = box(8.5138, 47.1760, 8.5143, 47.1763)
+        shapefile = gpd.GeoDataFrame(
+            {"building": ["yes"] * 3, "height": [6.0, np.nan, 18.0]},
+            geometry=[measured, estimated, BUILDING_C],
+            crs="EPSG:4326",
+        )
+        buildings = zone_helper.assign_attributes(shapefile, None, None, 3.0, 1, key="B", source_label="Overture")
+        assert list(buildings["height_ag"]) == [6.0, 12.0, 18.0]
+        assert list(buildings["reference"]) == [
+            "Overture - as it is",
+            "Overture - median values of all buildings",
+            "Overture - as it is",
+        ]
+
+        fixed = zone_helper.fix_overlapping_geoms(buildings, gpd.GeoDataFrame(geometry=[SITE_WGS84], crs="EPSG:4326"))
+
+        assert fixed.geometry.iloc[0].area == pytest.approx(measured.area)
+        assert fixed.geometry.iloc[1].area < estimated.area
 
     def test_surroundings_clean_attributes_keeps_roof_levels_without_building_levels(self):
         shapefile = gpd.GeoDataFrame(
