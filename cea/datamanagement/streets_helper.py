@@ -12,8 +12,11 @@ from packaging import version
 
 import cea.config
 import cea.inputlocator
+from cea.datamanagement._osmnx import configure_osmnx
 from cea.datamanagement.surroundings_helper import get_zone_and_surr_in_projected_crs
 from cea.utilities.standardize_coordinates import get_projected_coordinate_system, get_geographic_coordinate_system
+
+configure_osmnx()
 
 __author__ = "Jimeno Fonseca"
 __copyright__ = "Copyright 2018, Architecture and Building Systems - ETH Zurich"

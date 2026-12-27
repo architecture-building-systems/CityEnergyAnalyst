@@ -8,8 +8,6 @@ from cea.datamanagement.building_sources.base import (
     NoBuildingsFoundError,
     get_building_source,
 )
-from cea.datamanagement.building_sources.osm import OsmBuildingSource
-from cea.datamanagement.building_sources.overture import OvertureBuildingSource
 
 __all__ = [
     "BUILDING_SOURCES",
@@ -23,3 +21,15 @@ __all__ = [
     "OvertureBuildingSource",
     "get_building_source",
 ]
+
+
+def __getattr__(name: str):
+    if name == "OsmBuildingSource":
+        from cea.datamanagement.building_sources.osm import OsmBuildingSource
+
+        return OsmBuildingSource
+    if name == "OvertureBuildingSource":
+        from cea.datamanagement.building_sources.overture import OvertureBuildingSource
+
+        return OvertureBuildingSource
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

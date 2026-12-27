@@ -581,6 +581,47 @@ def test_zone_stays_editable_while_locked(locator):
     assert result.get("remapped_buildings", []) == []
 
 
+@pytest.fixture
+def locator_losing_its_zone(monkeypatch):
+    """A locked scenario whose zone.shp disappears after the editor loads it, as a save begins.
+
+    Its own copy, because the module's `locator` is shared between tests.
+    """
+    from cea.inputlocator import ReferenceCaseOpenLocator
+
+    own_locator = ReferenceCaseOpenLocator()
+    write_lock(own_locator, locked=True)
+    read_lock = archetype_lock.read_lock
+
+    def lose_zone_then_read_lock(*args, **kwargs):
+        os.remove(own_locator.get_zone_geometry())
+        return read_lock(*args, **kwargs)
+
+    monkeypatch.setattr(archetype_lock, "read_lock", lose_zone_then_read_lock)
+    return own_locator
+
+
+def test_a_locked_save_fails_when_the_old_zone_cannot_be_read(locator_losing_its_zone):
+    """Without the old zone there is no telling which buildings to re-map, so nothing is written."""
+    from pyogrio.errors import DataSourceError
+
+    with pytest.raises(DataSourceError):
+        save(locator_losing_its_zone, zone_overrides={"B1000": {"const_type": "STANDARD4"}})
+
+    assert not os.path.exists(locator_losing_its_zone.get_zone_geometry())
+
+
+def test_a_locked_database_save_does_not_report_success_without_a_zone(locator_losing_its_zone):
+    from pyogrio.errors import DataSourceError
+
+    with pytest.raises(DataSourceError):
+        save_database(
+            locator_losing_its_zone,
+            lambda payload: payload["archetypes"]["construction"]["construction_types"]
+            ["STANDARD4"].__setitem__("Hs", 0.123),
+        )
+
+
 # --------------------------------------------------------------------------- database-save trigger
 #
 # `zone.shp`-side drift (a building's archetype key moving) is covered above via `save()` /

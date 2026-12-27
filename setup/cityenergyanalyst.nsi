@@ -435,6 +435,12 @@ Function BaseInstallationSection
         Abort "Installation failed - see Details"
     ${EndIf}
 
+    # Pre-warm dashboard imports (compiles .pyc and triggers initial OS/AV DLL scan during install)
+    DetailPrint "Warming up CEA dashboard environment..."
+    nsExec::ExecToLog '"$INSTDIR\dependencies\micromamba.exe" run -r "$INSTDIR\dependencies\micromamba" -n cea python -c "import cea.interfaces.dashboard.app"'
+    Pop $0
+    DetailPrint "Dashboard warm-up returned $0"
+
     # make sure jupyter has access to the ipython kernel
     #nsExec::ExecToLog '"$INSTDIR\cea-env-run.bat" python -m ipykernel install --prefix $INSTDIR\Dependencies\Python'
 

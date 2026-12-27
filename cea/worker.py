@@ -31,7 +31,7 @@ __maintainer__ = "Daren Thomas"
 __email__ = "cea@arch.ethz.ch"
 __status__ = "Production"
 
-from cea.interfaces.dashboard.server.jobs import JobInfo
+from cea.interfaces.dashboard.lib.database.models import JobInfo
 
 # Set up logger
 logger = logging.getLogger(__name__)

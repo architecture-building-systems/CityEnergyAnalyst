@@ -8,6 +8,7 @@ import requests
 from osmnx._errors import InsufficientResponseError, ResponseStatusCodeError
 from shapely.geometry.base import BaseGeometry
 
+from cea.datamanagement._osmnx import configure_osmnx
 from cea.datamanagement.building_sources.base import (
     BuildingSourceAdapter,
     BuildingSourceUnavailableError,
@@ -45,6 +46,7 @@ class OsmBuildingSource(BuildingSourceAdapter):
         self.timeout_s = timeout_s
 
     def _fetch_raw_buildings(self, polygon: BaseGeometry) -> gpd.GeoDataFrame:
+        configure_osmnx()
         with _overpass_timeout(self.timeout_s):
             try:
                 return osmnx.features_from_polygon(polygon=polygon, tags={"building": True})
@@ -62,6 +64,7 @@ class OsmBuildingSource(BuildingSourceAdapter):
         polygon: BaseGeometry,
         buildings: gpd.GeoDataFrame,
     ) -> gpd.GeoDataFrame | None:
+        configure_osmnx()
         with _overpass_timeout(self.timeout_s):
             try:
                 return osmnx.features_from_polygon(polygon=polygon, tags={"building": ["part"]})
