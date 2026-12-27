@@ -6,7 +6,7 @@ import shutil
 import tempfile
 import traceback
 from contextlib import asynccontextmanager
-from typing import Dict, Any, Optional, List, Union
+from typing import Dict, Any, Optional, List, Union, Literal
 
 import geopandas
 import pandas as pd
@@ -21,6 +21,7 @@ from typing_extensions import Annotated
 
 import cea.config
 import cea.inputlocator
+from cea.datamanagement.building_sources import BuildingSourceUnavailableError
 from cea.datamanagement.utils import VOID_HEIGHT_COLUMN, generate_empty_surroundings
 from cea.datamanagement.databases_verification import verify_input_geometry_zone, verify_input_geometry_surroundings, \
     verify_input_typology, COLUMNS_ZONE_TYPOLOGY, COLUMNS_ZONE_GEOMETRY, \
@@ -66,6 +67,7 @@ class CreateScenario(BaseModel):
     weather: Union[str, UploadFile]
     terrain: Union[str, UploadFile]
     street: Union[str, UploadFile]
+    building_source: Literal["overture", "osm", "auto"] = "overture"
 
     @staticmethod
     async def _get_file_path(file: Union[str, UploadFile], directory: str, filename: str) -> str:
@@ -392,9 +394,10 @@ async def create_new_scenario(cea_project: CEAProject, scenario_form: Annotated[
             site_path = locator.get_site_polygon()
             locator.ensure_parent_folder_exists(site_path)
             site_df.to_file(site_path)
-            # Generate using zone helper
-            from cea.datamanagement.zone_helper import main as zone_helper
-            zone_helper(config)
+            # Generate using zone helper (disable host-level Overture disk cache in non-local mode)
+            config.zone_helper.source = scenario_form.building_source
+            from cea.datamanagement.zone_helper import zone_helper
+            zone_helper(locator, config, use_cache=settings.local)
 
             # Ensure that zone exists
             zone_df = geopandas.read_file(locator.get_zone_geometry())
@@ -440,11 +443,12 @@ async def create_new_scenario(cea_project: CEAProject, scenario_form: Annotated[
 
     async def create_surroundings(scenario_form, zone_df, locator):
         if scenario_form.should_generate_surroundings():
-            # Generate using surroundings helper
+            # Generate using surroundings helper (disable host-level Overture disk cache in non-local mode)
             config.surroundings_helper.buffer = scenario_form.generate_surroundings
+            config.surroundings_helper.source = scenario_form.building_source
 
-            from cea.datamanagement.surroundings_helper import main as surroundings_helper
-            surroundings_helper(config)
+            from cea.datamanagement.surroundings_helper import geometry_extractor_osm
+            geometry_extractor_osm(locator, config, use_cache=settings.local)
         elif scenario_form.user_surroundings == EMTPY_GEOMETRY:
             # Generate empty surroundings
             surroundings_df = generate_empty_surroundings(zone_df.crs)
@@ -621,6 +625,11 @@ async def create_new_scenario(cea_project: CEAProject, scenario_form: Annotated[
             shutil.move(config.scenario, new_scenario_path)
         except HTTPException as e:
             raise e from e
+        except BuildingSourceUnavailableError as e:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f'Building source unavailable: {e}',
+            ) from e
         except Exception as e:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

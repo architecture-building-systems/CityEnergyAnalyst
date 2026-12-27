@@ -53,7 +53,7 @@ Keep physical/engineering models cleanly separated from scenario orchestration s
 - **No second init path**: read dotted metadata options in `__init__`; do not add new `initialize(parser)` hooks.
 - **No hardcoded section names**: avoid `getattr(config.<section>, ...)` in parameter classes; put cross-parameter script validation in `tools.py::check_tool_inputs`.
 - **Real docstrings**: write accurate docstrings; never copy-paste from a neighbouring class.
-- **Regenerate stubs**: after changing parameters in `cea/config.py`, run `pixi run python scripts/config_type_generator.py` to update `cea/config.pyi`.
+- **Regenerate stubs**: after changing parameters in `cea/config.py` or `cea/default.config`, run `pixi run python scripts/config_type_generator.py` to update `cea/config.pyi`.
 
 ## Frontend vs Backend: Decide the Layer First
 

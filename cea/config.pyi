@@ -381,7 +381,12 @@ class TerrainHelperSection(Section):
 class SurroundingsHelperSection(Section):
     """Typed section for surroundings-helper configuration"""
     buffer: float
+    source: Optional[str]
 
+    @overload
+    def __getattr__(self, item: Literal["buffer"]) -> float: ...
+    @overload
+    def __getattr__(self, item: Literal["source"]) -> Optional[str]: ...
     def __getattr__(self, item: str) -> Any: ...
 
 class ZoneHelperSection(Section):
@@ -394,6 +399,7 @@ class ZoneHelperSection(Section):
     occupancy_type: Optional[str]
     include_building_parts: bool
     fix_overlapping_geometries: bool
+    source: Optional[str]
 
     @overload
     def __getattr__(self, item: Literal["height_ag"]) -> float | None: ...
@@ -411,6 +417,8 @@ class ZoneHelperSection(Section):
     def __getattr__(self, item: Literal["include_building_parts"]) -> bool: ...
     @overload
     def __getattr__(self, item: Literal["fix_overlapping_geometries"]) -> bool: ...
+    @overload
+    def __getattr__(self, item: Literal["source"]) -> Optional[str]: ...
     def __getattr__(self, item: str) -> Any: ...
 
 class TreesHelperSection(Section):

@@ -95,3 +95,42 @@ def fake_features_from_polygon(responses):
         return response.copy()
 
     return fake
+
+
+def overture_buildings(geometries, **columns):
+    """An Overture Maps ``building`` GeoDataFrame in EPSG:4326."""
+    import geopandas as gpd
+
+    n = len(geometries)
+    data = {"id": [f"ov-{i}" for i in range(n)], "has_parts": [False] * n}
+    data.update(columns)
+    return gpd.GeoDataFrame(data, geometry=list(geometries), crs="EPSG:4326")
+
+
+def overture_building_parts(geometries, **columns):
+    """An Overture Maps ``building_part`` GeoDataFrame in EPSG:4326."""
+    import geopandas as gpd
+
+    n = len(geometries)
+    data = {"id": [f"ov-part-{i}" for i in range(n)]}
+    data.update(columns)
+    return gpd.GeoDataFrame(data, geometry=list(geometries), crs="EPSG:4326")
+
+
+def fake_overture_layer(layers):
+    """A stand-in for ``overture._fetch_overture_layer`` serving layers keyed by type.
+
+    Records every requested ``(overture_type, bbox)`` on ``fake.calls``.
+    A value that is an exception instance is raised instead of returned.
+    """
+    calls = []
+
+    def fake(overture_type, bbox, *, release=None, use_cache=True):
+        calls.append((overture_type, bbox))
+        value = layers[overture_type]
+        if isinstance(value, BaseException):
+            raise value
+        return value.copy()
+
+    fake.calls = calls
+    return fake

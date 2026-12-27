@@ -90,13 +90,18 @@ class TestParseBuildingFloors:
         ("3,5", 5.0),
         ("2;4", 4.0),
         ("1; 6", 6.0),
+        ("1,", 1.0),
     ])
     def test_parses_numbers_and_lists(self, floors, expected):
         assert zone_helper.parse_building_floors(floors) == expected
 
-    @pytest.mark.parametrize("floors", ["many", "", "3 and a half", "3,x"])
+    @pytest.mark.parametrize("floors", ["many", "", "3 and a half", "3,x", ",", "1.11.1", "1.11.1;2", "inf"])
     def test_unparseable_is_nan(self, floors):
         assert math.isnan(zone_helper.parse_building_floors(floors))
+
+    def test_long_malformed_tag_is_rejected_promptly(self):
+        # Would never finish with a backtracking pattern
+        assert math.isnan(zone_helper.parse_building_floors("1" * 5000 + "x"))
 
 
 class TestAssignAttributesUserValues:
@@ -154,7 +159,7 @@ class TestAssignAttributesFromOsm:
 
     def test_height_only_derives_floors_from_height(self):
         result = _assign(_osm([BUILDING_A], height=["12"]))
-        assert result["reference"].iloc[0] == "CEA Assumption"
+        assert result["reference"].iloc[0] == "OSM - as it is"
         assert result["floors_ag"].iloc[0] == 4
         assert result["height_ag"].iloc[0] == pytest.approx(12.0)
 

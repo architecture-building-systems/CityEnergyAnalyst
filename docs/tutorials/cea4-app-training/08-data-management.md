@@ -472,10 +472,30 @@ Reference: [McCarty & Shareef (2023)](https://doi.org/10.1088/1742-6596/2600/8/0
 
 ---
 
+## Building Footprint Sources: Overture Maps vs. OpenStreetMap
+
+CEA can fetch building footprints from two open datasets: **Overture Maps** and **OpenStreetMap (OSM)**.
+
+- **In the CEA-4 App (default: Overture Maps):** The Create Scenario wizard and web map preview use **Overture Maps** by default for fast, reliable downloads without public Overpass API rate limits or timeouts.
+- **In the helper tools (`zone-helper` and `surroundings-helper`, default: `auto`):** If you want OpenStreetMap data directly (for example, to retrieve `start_date` construction years, `amenity` tags, `addr:*` addresses, or recent OSM edits), run the helper tools with **Source** set to `osm` or `auto`. The `auto` setting tries OpenStreetMap first (with a short timeout) and automatically falls back to Overture Maps if Overpass is unavailable, times out, or returns no buildings.
+
+| Aspect | Overture Maps *(App default)* | OpenStreetMap (via Overpass) |
+|---|---|---|
+| **Coverage** | Global (~2.5B+ buildings); conflates OSM (priority 1) with Esri, Microsoft, and Google ML footprints | ~600M+ buildings; excellent in well-mapped cities, sparse in many suburbs and developing regions |
+| **Reliability & speed** | Very high — cloud-hosted GeoParquet on S3 with no shared query-server rate limits | Variable — shared public Overpass API can throttle, return HTTP 503, or time out |
+| **Heights & floors** | Standardized `height`, `min_height`, `num_floors`, `min_floor`, and `building_part` | `height`, `min_height`, `building:levels`, `roof:levels`, `building:min_level`, and `building:part` |
+| **Use types** | Mapped from `class`, falling back to `subtype` | Mapped from `amenity` (when present) and `building` tags |
+| **Construction year** | Not included (uses your configured year or defaults to `2000`) | Reads `start_date` when mapped |
+| **Addresses** | Not joined in the building layer (empty strings) | Reads `addr:*` tags when mapped |
+| **Update cadence** | Monthly releases (pin a specific release with the `OVERTURE_RELEASE` environment variable) | Near real-time community edits |
+| **Best for** | Reliable scenario creation, deployed web apps, and regions where OSM is incomplete | Well-mapped cities where you specifically need `start_date`, `amenity`, `addr:*`, or latest OSM edits |
+
+---
+
 ## Surroundings Helper
 
 ### Overview
-Automatically queries and downloads surrounding building geometries from OpenStreetMap. Surrounding buildings are essential for accurate solar radiation analysis, as they provide shading context.
+Automatically queries and downloads surrounding building geometries from **Overture Maps** or **OpenStreetMap**. Surrounding buildings are essential for accurate solar radiation analysis, as they provide shading context.
 
 ### When to Use
 - **Required before solar radiation analysis**: Surroundings affect shading
@@ -484,8 +504,8 @@ Automatically queries and downloads surrounding building geometries from OpenStr
 
 ### How It Works
 1. Detects location from zone geometry
-2. Queries OpenStreetMap for buildings within the **Buffer** distance around the zone
-3. Estimates building heights (from OSM data or rules of thumb)
+2. Queries the selected **Source** (`auto`, `overture`, or `osm`) for buildings within the **Buffer** distance around the zone
+3. Estimates building heights (preferring measured heights, then floor counts, then the median or CEA assumption of 3 floors)
 4. Creates `surroundings.shp` shapefile
 
 ### Prerequisites
@@ -495,8 +515,9 @@ Automatically queries and downloads surrounding building geometries from OpenStr
 ### Key Parameters
 
 | Parameter | Description | Typical Value |
-|-----------|-------------|-------------|
+|-----------|-------------|---------------|
 | **Buffer** | Distance around the zone to fetch surrounding buildings (m) | 50 |
+| **Source** | Footprint provider: `auto` (OSM first, Overture fallback), `overture`, or `osm` | `auto` (`overture` in Create Scenario wizard) |
 
 ### How to Use
 
@@ -506,15 +527,16 @@ Automatically queries and downloads surrounding building geometries from OpenStr
    - **Urban core**: 50-100 m (many nearby tall buildings)
    - **Suburban**: 30-50 m (fewer, lower buildings)
    - **Rural**: 20-30 m (sparse buildings)
-4. Click **Run**
-5. Surroundings saved to `{scenario}/inputs/building-geometry/surroundings.shp`
+4. Choose **Source** (`auto`, `overture`, or `osm`)
+5. Click **Run**
+6. Surroundings saved to `{scenario}/inputs/building-geometry/surroundings.shp`
 
 ### Output File
 
 **Surroundings shapefile**: `surroundings.shp`
 - Building footprints (polygons)
-- Estimated heights (m)
-- Building IDs from OSM
+- Estimated heights and floor counts (m, floors)
+- Data provenance in `REFERENCE` (e.g., `OSM - as it is`, `Overture - as it is`, `CEA - assumption`)
 
 ### Understanding Surroundings
 
@@ -526,7 +548,8 @@ Automatically queries and downloads surrounding building geometries from OpenStr
 
 ### Tips
 - **Larger buffer for tall buildings**: Tall buildings cast longer shadows
-- **Check heights**: OSM height data is often incomplete; verify for key buildings
+- **Switch to `overture` if Overpass is slow**: Avoids public Overpass API timeouts on larger buffers
+- **Check heights**: Open building height data is often incomplete; verify for key buildings
 - **Manual editing**: You can manually edit `surroundings.shp` to correct heights
 - **Exclude distant buildings**: Buildings >1 km usually negligible for shading
 
@@ -534,10 +557,13 @@ Automatically queries and downloads surrounding building geometries from OpenStr
 
 **Issue**: No surroundings found
 - **Solution**: Check zone geometry has valid coordinates
-- **Solution**: Rural area may have sparse OSM data; this is OK
+- **Solution**: Rural area may have sparse data; try `source = overture` (which adds ML-derived footprints)
 
-**Issue**: Buildings with zero height
-- **Solution**: OSM data incomplete; heights estimated as 3m × floors or default 10m
+**Issue**: Overpass API timeout or HTTP 503 error
+- **Solution**: Use `source = auto` (falls back to Overture Maps automatically) or `source = overture`
+
+**Issue**: Buildings with zero or default height
+- **Solution**: Source data incomplete; heights estimated as 3m × floors or default 3 floors
 - **Solution**: Manually edit surroundings.shp to add heights
 
 **Issue**: Too many surrounding buildings (slow radiation calculation)
@@ -832,11 +858,11 @@ field in GIS. `0` means the building is enclosed to the ground.
 There is one exception, and it is deliberate. If you **upload** a `zone.shp` that already
 carries `void_deck`, CEA keeps your column as it is and does **not** add `height_vd` beside it —
 converting would rewrite your data, and two columns for one concept is worse than one. Generate
-the zone from OpenStreetMap, or upload one carrying neither column, and you get `height_vd = 0`.
+the zone from Overture Maps or OpenStreetMap, or upload one carrying neither column, and you get `height_vd = 0`.
 
 | how the zone arrives | what you end up with |
 |---|---|
-| generated from OpenStreetMap | `height_vd = 0` |
+| generated from Overture Maps or OpenStreetMap | `height_vd = 0` |
 | uploaded, carrying neither column | `height_vd = 0` |
 | uploaded, already carrying `void_deck` | your `void_deck`, untouched — no `height_vd` |
 

@@ -84,7 +84,7 @@ All four LCA features use a shared **what-if scenario** (a named supply configur
 | **Database Helper** | Load CEA Database into current scenario | Import standard databases for building properties and systems |
 | **Archetypes Mapper** | Populate building properties using archetypal database | Automatically assign building properties based on archetypes |
 | **Weather Helper** | Fetch weather data from third-party sources or morph to future climate scenarios | Download .epw weather files or create future climate scenarios |
-| **Surroundings Helper** | Query surrounding building geometry from OpenStreetMap | Automatically fetch surrounding buildings for shading analysis |
+| **Surroundings Helper** | Query surrounding building geometry from Overture Maps or OpenStreetMap | Automatically fetch surrounding buildings for shading analysis |
 | **Terrain Helper** | Fetch topography data from third-party sources | Download .tif terrain elevation data |
 | **Streets Helper** | Query streets geometry from OpenStreetMap | Automatically fetch street networks for district analysis |
 | **Trees Helper** | Import tree geometries into scenario | Add trees for shading and microclimate analysis |

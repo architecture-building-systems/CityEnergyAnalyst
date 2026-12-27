@@ -5,11 +5,12 @@ NOTE: ADD YOUR SCRIPT'S DOCUMENTATION HERE (what, why, include literature refere
 
 import math
 import os
+import re
 import warnings
 from typing import Union
 
 import numpy as np
-import osmnx
+import osmnx  # noqa: F401 — kept for callers/tests patching zone_helper.osmnx.features_from_polygon
 from geopandas import GeoDataFrame as Gdf
 from shapely import Polygon
 import pandas as pd
@@ -20,7 +21,15 @@ from cea.datamanagement._osmnx import configure_osmnx
 from cea.datamanagement.databases_verification import COLUMNS_ZONE, MINIMUM_STOREY_HEIGHT_M
 from cea.datamanagement.utils import VOID_HEIGHT_COLUMN
 from cea.demand import constants
-from cea.datamanagement.constants import OSM_BUILDING_CATEGORIES, OTHER_OSM_CATEGORIES_UNCONDITIONED, GRID_SIZE_M, EARTH_RADIUS_M
+from cea.datamanagement.building_sources import get_building_source
+from cea.datamanagement.constants import (
+    OSM_BUILDING_CATEGORIES,
+    OTHER_OSM_CATEGORIES_UNCONDITIONED,
+    OVERTURE_SUBTYPE_CATEGORIES,
+    OVERTURE_SUBTYPE_UNCONDITIONED,
+    GRID_SIZE_M,
+    EARTH_RADIUS_M,
+)
 from cea.utilities.standardize_coordinates import get_projected_coordinate_system, get_geographic_coordinate_system, \
     get_lat_lon_projected_shapefile
 
@@ -45,30 +54,31 @@ def parse_building_floors(floors):
     :param str floors: String representation of number of floors from OSM
     :return: Number of floors as a float or NaN
     """
-    import re
     try:
         parsed_floors = float(floors)  # Try casting string to float
     except ValueError:
-        separators = [',', ';']  # Try matching with different separators
-        separated_values = r'^(?:\d+(?:\.\d+)?(?:{separator}\s?)?)+$'
-        for separator in separators:
-            match = re.match(separated_values.format(
-                separator=separator), floors)
-            if match:
-                return max([float(x.strip() or 0) for x in floors.split(separator)])
+        for separator in (',', ';'):  # Try matching with different separators
+            if separator not in floors:
+                continue
+            tokens = [token.strip() for token in floors.split(separator)]
+            if tokens[-1] == '':  # Allow a trailing separator, e.g. `1,`
+                tokens.pop()
+            # Match each token separately, so that malformed tags are rejected in linear time
+            if tokens and all(re.fullmatch(r'\d+(?:\.\d+)?', token) for token in tokens):
+                return max(float(token) for token in tokens)
         return np.nan
     else:
-        return parsed_floors
+        return parsed_floors if math.isfinite(parsed_floors) else np.nan
 
 
 def assign_attributes(shapefile, buildings_height, buildings_floors, buildings_height_below_ground,
-                      buildings_floors_below_ground, key):
+                      buildings_floors_below_ground, key, source_label="OSM"):
     N_FLOORS_ASSUMPTION = 3     # number of floors assumed when no information is available
     # local variables
     no_buildings = shapefile.shape[0]
     list_of_columns = shapefile.columns
     if buildings_height is None and buildings_floors is None:
-        print('Note that the number of floors is extracted from OpenStreetMap. '
+        print(f'Note that the number of floors is extracted from {source_label}. '
               'If not found, CEA uses the median in the surroundings. '
               'When no data is available, CEA assumes 4 floors per building (3 above, 1 below ground). '
               'Ensure the number of floors is accurate before proceeding with any simulations.')
@@ -76,18 +86,36 @@ def assign_attributes(shapefile, buildings_height, buildings_floors, buildings_h
         print('Note that CEA assumes the floor height is 3 meters. '
               'Modify before proceeding with any simulations.')
 
-        # Make sure relevant OSM parameters (if available) are passed as numbers, not strings
-        OSM_HEIGHT_COLUMNS = ['min_height', 'height']
-        OSM_FLOOR_COLUMNS = ['building:min_level', 'building:levels', 'roof:levels']
-        for column in OSM_HEIGHT_COLUMNS + OSM_FLOOR_COLUMNS:
+        # Preserve missing-value masks on `height` and `building:levels` so missing rows
+        # receive the median and are labelled as estimated rather than coerced to 0.
+        for column in ('min_height', 'building:min_level', 'roof:levels'):
             if column in shapefile.columns:
-                shapefile[column] = pd.to_numeric(shapefile[column], errors='coerce').fillna(0)
-
-                if column in OSM_FLOOR_COLUMNS:
-                    # Ensure floor numbers are integers
+                shapefile[column] = pd.to_numeric(shapefile[column], errors='coerce').replace(
+                    [np.inf, -np.inf], np.nan).fillna(0)
+                if column != 'min_height':
                     shapefile[column] = shapefile[column].astype(int)
             else:
                 shapefile[column] = 0
+
+        raw_height = (
+            pd.to_numeric(shapefile['height'], errors='coerce').replace([np.inf, -np.inf], np.nan)
+            if 'height' in list_of_columns
+            else pd.Series(np.nan, index=shapefile.index, dtype=float)
+        )
+        has_height = raw_height.notna() & (raw_height > 0)
+
+        if 'building:levels' in list_of_columns:
+            raw_levels = pd.Series(
+                [parse_building_floors(x) if pd.notna(x) else np.nan for x in shapefile['building:levels']],
+                index=shapefile.index,
+                dtype=float,
+            )
+        else:
+            raw_levels = pd.Series(np.nan, index=shapefile.index, dtype=float)
+        # Roof levels count as measured storeys too, but on their own (`building:levels` missing or 0) they say
+        # less about the building than a measured height does, so the height wins in that case.
+        levels_sum = raw_levels.clip(lower=0).fillna(0) + shapefile['roof:levels']
+        has_levels = (levels_sum > 0) & ((raw_levels > 0) | ~has_height)
 
         # A building part that starts above the ground (`min_height` in metres, or `building:min_level`
         # skipped levels) is modelled as a void deck: the open height beneath it. `height_ag` stays the
@@ -98,58 +126,51 @@ def assign_attributes(shapefile, buildings_height, buildings_floors, buildings_h
         void_height = min_height.where(min_height > 0, min_level * constants.H_F).astype(float)
         skipped_levels = min_level.where(min_level > 0, (void_height / constants.H_F).round()).astype(int)
 
-        # get the median from the area
-        data_floors_sum = [x + y for x, y in zip([parse_building_floors(x) for x in shapefile['building:levels']],
-                                                 [parse_building_floors(y) for y in shapefile['roof:levels']])]
-        data_floors_sum_with_nan = [np.nan if x < 1.0 else x for x in data_floors_sum]
-        if not np.all(np.isnan(data_floors_sum_with_nan)):
-            data_osm_floors_joined = math.ceil(np.nanmedian(data_floors_sum_with_nan))  # median so we get close to the worse case
+        # get the median from the area using only rows with measured levels
+        data_floors_sum = levels_sum.where(has_levels)
+        if data_floors_sum.notna().any():
+            data_osm_floors_joined = math.ceil(np.nanmedian(data_floors_sum))  # median so we get close to the worse case
         else:
             data_osm_floors_joined = N_FLOORS_ASSUMPTION
 
-        # Check which attributes OSM has (sometimes it does not have any) and indicate the data source
-        if 'building:levels' not in list_of_columns or pd.isnull(shapefile['building:levels']).all():
-            # if 'building:levels' is not in the database, make an assumption
-            # if 'building:levels' are all NaN, make an assumption
-            shapefile['reference'] = ["CEA Assumption"] * no_buildings
-            # fill in missing data in OSM files with assumed floor-to-floor height
-            if 'height' not in list_of_columns:
-                shapefile['building:levels'] = [N_FLOORS_ASSUMPTION] * no_buildings
-                shapefile['height'] = shapefile['building:levels'] * constants.H_F
-            else:
-                shapefile['building:levels'] = shapefile['height'] / constants.H_F - shapefile['roof:levels']
-        elif 'height' in list_of_columns:
-            # if both the 'building:levels' and the building 'height' are available, take them from OSM
-            shapefile['reference'] = ["OSM - as it is" if x else "OSM - median values of all buildings" for x in
-                                      (~shapefile['building:levels'].isna()) | (shapefile['height'] > 0)]
-            # fill in missing data in OSM files with assumed floor-to-floor height
-            shapefile['building:levels'] = shapefile['building:levels'].where(
-                ~shapefile['building:levels'].isna(), shapefile['height'] / constants.H_F - shapefile['roof:levels'])
-            shapefile['height'] = shapefile['height'].where(
-                ~shapefile['height'].isna(),
-                shapefile['building:levels'] * constants.H_F + shapefile['roof:levels'] * constants.H_F)
+        # Indicate the data source per building: `fix_overlapping_geoms` gives measured buildings priority
+        has_measured = has_levels | has_height
+        if has_measured.any():
+            shapefile['reference'] = [
+                f"{source_label} - as it is" if ok else f"{source_label} - median values of all buildings"
+                for ok in has_measured
+            ]
         else:
-            # if only the 'building:levels' are available, take them from OSM
-            shapefile['reference'] = ["OSM - as it is" if x else "OSM - median values of all buildings" for x in
-                                      ~shapefile['building:levels'].isna()]
-            shapefile['height'] = shapefile[['building:levels', 'roof:levels']].sum(axis=1) * constants.H_F
+            shapefile['reference'] = "CEA Assumption"
+
+        # Check which attributes source has (sometimes it does not have any)
+        if not has_levels.any():
+            if 'height' not in list_of_columns or not has_height.any():
+                floors_total = pd.Series(N_FLOORS_ASSUMPTION, index=shapefile.index, dtype=float)
+                height_resolved = floors_total * constants.H_F
+            else:
+                floors_from_height = (raw_height / constants.H_F).where(has_height)
+                median_h_floors = math.ceil(np.nanmedian(floors_from_height))
+                floors_total = floors_from_height.fillna(median_h_floors)
+                height_resolved = raw_height.where(has_height, floors_total * constants.H_F)
+        else:
+            floors_total = data_floors_sum.where(has_levels, (raw_height / constants.H_F).where(has_height))
+            floors_total = floors_total.fillna(data_osm_floors_joined)
+            height_resolved = raw_height.where(has_height, np.nan)
+
+        shapefile['building:levels'] = floors_total
+        shapefile['height'] = height_resolved
 
         # `building:levels` of a part counts the levels skipped beneath it, which CEA does not enclose
-        shapefile["floors_ag"] = [int(x) if not np.isnan(x) else data_osm_floors_joined for x in
-                                  shapefile['building:levels'] + shapefile['roof:levels']]
-        shapefile["floors_ag"] = (shapefile["floors_ag"] - skipped_levels).clip(lower=1)
+        shapefile["floors_ag"] = (floors_total.astype(int) - skipped_levels).clip(lower=1)
 
         if 'height' in list_of_columns:
-            #  Replaces 'nan' values with CEA assumption
-            shapefile["height_ag"] = shapefile["height"].fillna(
+            # Replaces 'nan' values with floor-based height
+            shapefile["height_ag"] = height_resolved.fillna(
                 shapefile["floors_ag"] * constants.H_F + void_height).astype(float)
-            #  Replaces values of height = 0 with CEA assumption
-            # TODO: Check whether buildings with height between 0 and 1 meter are actually mostly underground
-            #  These might not be errors, but rather partially or fully underground buildings. This should be verified.
-            #  Also, the radiation script cannot process buildings with height 0 m at the moment.
-            #  Once the radiation script can process underground buildings, this step might need to be revised.
+            # Replaces values of height <= 0 with floor-based height
             shapefile["height_ag"] = shapefile["height_ag"].where(
-                shapefile["height_ag"] != 0, shapefile["floors_ag"] * constants.H_F + void_height).astype(float)
+                shapefile["height_ag"] > 0, shapefile["floors_ag"] * constants.H_F + void_height).astype(float)
         else:
             shapefile["height_ag"] = shapefile["floors_ag"] * constants.H_F + void_height
 
@@ -345,12 +366,12 @@ def fix_overlapping_geoms(buildings, zone):
                 elif (buildings.height_ag[ovrlp_bldg_index] <= buildings[VOID_HEIGHT_COLUMN][building_index]) or \
                     (buildings.height_ag[building_index] <= buildings[VOID_HEIGHT_COLUMN][ovrlp_bldg_index]):
                     pass  # no vertical overlap
-                elif (buildings.reference[ovrlp_bldg_index] == "OSM - as it is") & \
-                     (buildings.reference[building_index] != "OSM - as it is"):  # Give OSM priority
+                elif str(buildings.reference[ovrlp_bldg_index]).endswith(" - as it is") and \
+                     not str(buildings.reference[building_index]).endswith(" - as it is"):  # Give measured source priority
                     buildings.loc[building_index, geometry_column] = \
                         buildings.geometry[building_index].difference(buildings.geometry[ovrlp_bldg_index])
-                elif (buildings.reference[building_index] == "OSM - as it is") & \
-                     (buildings.reference[ovrlp_bldg_index] != "OSM - as it is"):  # Give OSM priority
+                elif str(buildings.reference[building_index]).endswith(" - as it is") and \
+                     not str(buildings.reference[ovrlp_bldg_index]).endswith(" - as it is"):  # Give measured source priority
                     buildings.loc[ovrlp_bldg_index, geometry_column] = \
                         buildings.geometry[ovrlp_bldg_index].difference(buildings.geometry[building_index])
                 elif (buildings.height_ag[building_index] + buildings.height_bg[building_index]) <= \
@@ -365,11 +386,12 @@ def fix_overlapping_geoms(buildings, zone):
     return buildings
 
 
-def zone_helper(locator, config):
+def zone_helper(locator, config, *, use_cache: bool = True):
     """
     This script gets a polygon and calculates the zone.shp and the occupancy.dbf and age.dbf inputs files for CEA
     :param locator:
     :param config:
+    :param use_cache: Whether the building provider may reuse a local disk cache.
     :return:
     """
     # local variables:
@@ -382,6 +404,7 @@ def zone_helper(locator, config):
     year_construction = config.zone_helper.year_construction
     include_building_parts = config.zone_helper.include_building_parts
     fix_overlapping = config.zone_helper.fix_overlapping_geometries
+    source = config.zone_helper.source
     zone_output_path = locator.get_zone_geometry()
 
     # ensure folders exist
@@ -391,7 +414,7 @@ def zone_helper(locator, config):
     zone_df = polygon_to_zone(buildings_floors, buildings_floors_below_ground, buildings_height,
                               buildings_height_below_ground,
                               fix_overlapping, include_building_parts,
-                              poly)
+                              poly, source=source, use_cache=use_cache)
 
     # USE_A zone.shp file contents to get the contents of occupancy.dbf and age.dbf
     typology_df = calculate_typology_file(
@@ -458,6 +481,16 @@ def calculate_typology_file(locator, zone_df, year_construction, occupancy_type)
             in_unconditioned_categories = zone_df['category'].isin(
                 OTHER_OSM_CATEGORIES_UNCONDITIONED)
         zone_df.loc[in_unconditioned_categories, 'use_type1'] = "PARKING"
+
+        # fall back to Overture broad subtype when class/category didn't match an OSM category
+        if 'overture_subtype' in zone_df.columns:
+            unassigned = zone_df['use_type1'] == "NONE"
+            in_subtype = unassigned & zone_df['overture_subtype'].isin(OVERTURE_SUBTYPE_CATEGORIES.keys())
+            zone_df.loc[in_subtype, 'use_type1'] = zone_df.loc[in_subtype, 'overture_subtype'].map(
+                OVERTURE_SUBTYPE_CATEGORIES)
+            in_subtype_unconditioned = (zone_df['use_type1'] == "NONE") & zone_df['overture_subtype'].isin(
+                OVERTURE_SUBTYPE_UNCONDITIONED)
+            zone_df.loc[in_subtype_unconditioned, 'use_type1'] = "PARKING"
     else:
         typology_df['use_type1'] = occupancy_type
 
@@ -541,29 +574,28 @@ def calculate_age(zone_df, year_construction):
 
 
 def polygon_to_zone(buildings_floors, buildings_floors_below_ground, buildings_height, buildings_height_below_ground,
-                    fix_overlapping, include_building_parts, poly):
+                    fix_overlapping, include_building_parts, poly, source="auto", use_cache: bool = True):
 
-    # get all footprints in the district tagged as 'building' or 'building:part' in OSM
-    shapefile = osmnx.features_from_polygon(polygon=poly['geometry'].values[0], tags={"building": True})
-    if include_building_parts:
-        try:
-            # get all footprints in the district tagged as 'building' or 'building:part' in OSM
-            building_parts = osmnx.features_from_polygon(polygon=poly['geometry'].values[0],
-                                                         tags={"building": ["part"]})
-            shapefile = pd.concat([shapefile, building_parts], ignore_index=True)
-            # using building:part tags requires fixing overlapping polygons
-            if not fix_overlapping:
-                print('Building parts included, fixing overlapping geometries activated.')
-                fix_overlapping = True
-        except osmnx._errors.InsufficientResponseError:
-            pass
+    # get all footprints in the district from the selected source (auto: OSM -> Overture fallback)
+    fetched = get_building_source(source, use_cache=use_cache).fetch(
+        poly['geometry'].values[0],
+        include_parts=include_building_parts,
+    )
+    shapefile = fetched.gdf
+    source_label = fetched.source_label
+    if include_building_parts and fetched.has_building_parts:
+        # using building part polygons requires fixing overlapping polygons
+        if not fix_overlapping:
+            print('Building parts included, fixing overlapping geometries activated.')
+            fix_overlapping = True
 
     # clean geometries
     shapefile = clean_geometries(shapefile)
 
     # clean attributes of height, name and number of floors
     shapefile = assign_attributes(shapefile, buildings_height, buildings_floors,
-                                 buildings_height_below_ground, buildings_floors_below_ground, key="B")
+                                  buildings_height_below_ground, buildings_floors_below_ground,
+                                  key="B", source_label=source_label)
 
     # adding additional information from OSM
     # (e.g. house number, street number, postcode, if HDB for Singapore buildings)
