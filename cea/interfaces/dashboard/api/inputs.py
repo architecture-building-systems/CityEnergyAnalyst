@@ -55,10 +55,6 @@ router = APIRouter()
 
 logger = getCEAServerLogger("cea-server-inputs")
 
-# Match pyogrio.errors.DataSourceError / fiona.errors.DriverError by name so we
-# do not eagerly import fiona or pyogrio (and libgdal) at router registration.
-_GEO_DRIVER_ERRORS = ("DataSourceError", "DriverError")
-
 
 COLORS = {
     'surroundings': get_color_array('grey_light'),
@@ -457,9 +453,10 @@ async def save_all_inputs(scenario: CEAScenario, form: InputForm):
                 existing_zone = pd.DataFrame(existing_zone.drop(columns='geometry')).set_index('name')
                 remap_buildings = archetype_lock.buildings_needing_remap(
                     tables['zone'], existing_zone)
-            except Exception as e:
-                if not isinstance(e, (IOError, ValueError, KeyError, FileNotFoundError)) and type(e).__name__ not in _GEO_DRIVER_ERRORS:
-                    raise
+            except (IOError, ValueError, KeyError) as e:
+                # `pyogrio.errors.DataSourceError` (e.g. zone.shp is missing) is deliberately not
+                # caught: nothing is written yet, and saving without knowing which buildings to
+                # re-map would leave the locked derived tables stale.
                 logger.warning(f"Could not compare archetype keys, skipping the re-map: {e}")
 
         # Nothing is written until every shapefile payload has been checked. The loop below
@@ -670,9 +667,7 @@ def get_building_properties(scenario: str):
                     table_df['reference'] = None
                 available_columns = set(table_df.columns)
                 store['tables'][db] = table_df.set_index("name").to_dict(orient='index')
-        except Exception as e:
-            if not isinstance(e, (IOError, ValueError, FileNotFoundError)) and type(e).__name__ not in _GEO_DRIVER_ERRORS:
-                raise
+        except (IOError, ValueError) as e:
             logger.warning(f"Error reading {db} from {file_path}: {e}")
             store['tables'][db] = None
 
@@ -806,13 +801,13 @@ def df_to_json(file_location, root=None):
         out = table_df.to_crs(get_geographic_coordinate_system())
         out = json.loads(out.to_json())
         return out, crs
-    except Exception as e:
-        if isinstance(e, (IOError, FileNotFoundError)) or type(e).__name__ in _GEO_DRIVER_ERRORS:
-            # Through the logger, naming the file. Returning None here is invisible until a later
-            # save trips over it -- `save_all_inputs` reads `geojsons[db]['features']` -- so the
-            # 500 it eventually raises points at the save, not at whatever actually failed here.
-            logger.warning(f"Could not read geometry for the Input Editor from {file_location}: {e}")
-            return None, None
+    except IOError as e:
+        # Through the logger, naming the file. Returning None here is invisible until a later
+        # save trips over it -- `save_all_inputs` reads `geojsons[db]['features']` -- so the
+        # 500 it eventually raises points at the save, not at whatever actually failed here.
+        logger.warning(f"Could not read geometry for the Input Editor from {file_location}: {e}")
+        return None, None
+    except Exception:
         logger.exception(f"Could not read geometry for the Input Editor from {file_location}")
         return None, None
 
@@ -902,9 +897,9 @@ async def put_input_database_data(
                         zone_df = geopandas.read_file(locator.get_zone_geometry())
                         buildings = archetype_lock.buildings_using_archetypes(
                             zone_df, const_types=const_types, use_types=use_types)
-                    except Exception as e:
-                        if not isinstance(e, (IOError, ValueError, KeyError, FileNotFoundError)) and type(e).__name__ not in _GEO_DRIVER_ERRORS:
-                            raise
+                    except (IOError, ValueError, KeyError) as e:
+                        # `pyogrio.errors.DataSourceError` (e.g. zone.shp is missing) propagates,
+                        # so that skipped re-map is not reported as a plain success.
                         logger.warning(f"Could not compare archetype codes, skipping the re-map: {e}")
                 if buildings:
                     try:
