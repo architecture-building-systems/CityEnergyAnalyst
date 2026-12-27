@@ -607,6 +607,7 @@ class TestDashboardRoutes:
                     ),
                     source_label="Overture",
                     has_building_parts=False,
+                    provenance={},
                 )
 
         def fake_get_source(source, *, use_cache=True):

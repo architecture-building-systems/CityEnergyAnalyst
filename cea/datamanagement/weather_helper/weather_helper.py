@@ -13,7 +13,9 @@ import requests
 import cea.datamanagement.weather_helper.epwmorpher as epwmorpher
 
 import cea.config
+import cea.databases
 import cea.inputlocator
+from cea.datamanagement.provenance import ONEBUILDING_ATTRIBUTION, record_input_provenance
 
 __author__ = "Daren Thomas"
 __copyright__ = "Copyright 2019, Architecture and Building Systems - ETH Zurich"
@@ -52,28 +54,52 @@ def fetch_weather_data(weather_file: str, zone_file: str):
                 z.extract(file_info, tmpdir)
                 shutil.copyfile(os.path.join(tmpdir, file_info.filename), weather_file)
     print(f"For more information about TMYx weather files, visit {data_source_url}")
-
-    with open(os.path.join(os.path.dirname(weather_file), "reference.txt"), "w") as f:
-        f.write(
-            f"Weather file downloaded from {url}\n\n"
-            f"Data source information: {data_source_url}"
-        )
+    return {"url": url, "data_source_url": data_source_url}
 
 
-def copy_weather_file(source_weather_file, locator):
+def _is_bundled_weather_file(path: str) -> bool:
+    bundled_weather_dir = os.path.realpath(os.path.join(os.path.dirname(cea.databases.__file__), "weather"))
+    resolved = os.path.realpath(path)
+    try:
+        return os.path.commonpath([bundled_weather_dir, resolved]) == bundled_weather_dir
+    except ValueError:
+        return False
+
+
+def copy_weather_file(source_weather_file, locator, *, source_filename: str | None = None):
     """
     Copy a weather file to the scenario's inputs.
 
     :param string source_weather_file: path to a weather file (``*.epw``)
     :param cea.inputlocator.InputLocator locator: use the InputLocator to find output path
+    :param string source_filename: original filename to record in provenance when copying from a temp path
     :return: (this script doesn't return anything)
     """
     from shutil import copyfile
     if not os.path.exists(source_weather_file):
         raise ValueError(f"Could not find weather file: {source_weather_file}")
 
-    locator.ensure_parent_folder_exists(locator.get_weather_file())
-    copyfile(source_weather_file, locator.get_weather_file())
+    weather_path = locator.get_weather_file()
+    locator.ensure_parent_folder_exists(weather_path)
+    copyfile(source_weather_file, weather_path)
+
+    filename = source_filename or os.path.basename(source_weather_file)
+    if _is_bundled_weather_file(source_weather_file):
+        source = "bundled"
+        attribution = "City Energy Analyst bundled weather database"
+    else:
+        source = "user"
+        attribution = ""
+
+    record_input_provenance(
+        locator,
+        "weather",
+        weather_path,
+        source=source,
+        attribution=attribution,
+        details={"filename": filename},
+    )
+
     print(f"Weather for scenario [{os.path.basename(locator.scenario)}] has been set to "
           f"{os.path.basename(source_weather_file)}")
 
@@ -96,7 +122,16 @@ def main(config: cea.config.Configuration):
     if config.weather_helper.weather == 'climate.onebuilding.org':
         print("No weather provided, fetching from online sources.")
         locator.ensure_parent_folder_exists(weather_path)
-        fetch_weather_data(weather_path, locator.get_zone_geometry())
+        meta = fetch_weather_data(weather_path, locator.get_zone_geometry())
+        record_input_provenance(
+            locator,
+            "weather",
+            weather_path,
+            source="climate.onebuilding.org",
+            attribution=ONEBUILDING_ATTRIBUTION,
+            url=meta["url"],
+            details={"data_source_url": meta["data_source_url"]},
+        )
     elif config.weather_helper.weather == 'pyepwmorph':
         # Ensure the weather file exists before morphing
         if not os.path.exists(weather_path):

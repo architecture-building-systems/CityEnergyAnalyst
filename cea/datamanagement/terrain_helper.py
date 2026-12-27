@@ -1,4 +1,3 @@
-import datetime
 import io
 import math
 import os
@@ -19,6 +18,7 @@ from shapely import box
 
 import cea.config
 import cea.inputlocator
+from cea.datamanagement.provenance import TERRAIN_ATTRIBUTION, record_input_provenance
 from cea.utilities.standardize_coordinates import get_lat_lon_projected_shapefile, get_projected_coordinate_system
 
 URL_FORMAT = "https://s3.amazonaws.com/elevation-tiles-prod/geotiff/{zoom}/{x}/{y}.tif"
@@ -240,34 +240,36 @@ def main(config: cea.config.Configuration):
     dest, transform, meta, tile_info = fetch_tiff(min_x, min_y, max_x, max_y,
                                                   grid_size=grid_size, src_crs=buffer_df.crs)
 
-    os.makedirs(os.path.dirname(locator.get_terrain()), exist_ok=True)
-    # Write reference file
-    reference_file = os.path.join(os.path.dirname(locator.get_terrain()), "reference.txt")
-    tile_info_string = '\n'.join([
-        f"url: {info['url']}\n"
-        f"data sources: {info['headers']['x-amz-meta-x-imagery-sources']}\n"
-        f"last modified: {info['headers']['Last-Modified']}\n" for info in tile_info
-    ])
-    content = (f"Citation:\n"
-               f"Terrain Tiles was accessed on {datetime.datetime.now().date()} "
-               f"from https://registry.opendata.aws/terrain-tiles.\n"
-               f"\n"
-               f"Information of tiles used:\n"
-               f"{tile_info_string}\n"
-               f"Acknowledgement of Data Sources:"
-               f"{ATTRIBUTION}\n"
-               f"For more information about the data:\n"
-               f"Data sources: {DATA_SOURCE_URL}\n"
-               f"Attribution: {ATTRIBUTION_URL}\n")
+    terrain_path = locator.get_terrain()
+    os.makedirs(os.path.dirname(terrain_path), exist_ok=True)
 
-    with open(reference_file, "w") as f:
-        f.write(content)
-    print(f"\n{content}")
-    print(f"Reference file is written to: {reference_file}")
-
-    # Write to disk
-    with rasterio.open(locator.get_terrain(), "w", **meta) as f:
+    # Write to disk before hashing so the file is completely flushed
+    with rasterio.open(terrain_path, "w", **meta) as f:
         f.write(dest)
+
+    record_input_provenance(
+        locator,
+        "terrain",
+        terrain_path,
+        source="aws-terrain-tiles",
+        attribution=TERRAIN_ATTRIBUTION,
+        url="https://registry.opendata.aws/terrain-tiles",
+        details={
+            "data_source_url": DATA_SOURCE_URL,
+            "attribution_url": ATTRIBUTION_URL,
+            "attribution_details": ATTRIBUTION.strip(),
+            "grid_size_m": grid_size,
+            "buffer_m": buffer,
+            "tiles": [
+                {
+                    "url": info["url"],
+                    "imagery_sources": info["headers"].get("x-amz-meta-x-imagery-sources"),
+                    "last_modified": info["headers"].get("Last-Modified"),
+                }
+                for info in tile_info
+            ],
+        },
+    )
 
 
 if __name__ == '__main__':

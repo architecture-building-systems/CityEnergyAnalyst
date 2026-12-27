@@ -17,6 +17,7 @@ import cea.config
 import cea.inputlocator
 from cea.datamanagement._osmnx import configure_osmnx
 from cea.datamanagement.building_sources import NoBuildingsFoundError, get_building_source
+from cea.datamanagement.provenance import record_input_provenance
 from cea.datamanagement.databases_verification import MINIMUM_STOREY_HEIGHT_M
 from cea.datamanagement.utils import generate_empty_surroundings  # noqa: F401
 from cea.datamanagement.zone_helper import parse_building_floors, clean_geometries
@@ -200,6 +201,13 @@ def geometry_extractor_osm(locator, config, *, use_cache: bool = True):
         print('No buildings were found within range based on buffer parameter.')
         result = generate_empty_surroundings(zone.crs)
         result.to_file(shapefile_out_path)
+        record_input_provenance(
+            locator,
+            "surroundings",
+            shapefile_out_path,
+            source=source,
+            details={"buffer_m": buffer_m, "empty": True},
+        )
         return
 
     all_surroundings = fetched.gdf.to_crs(get_projected_coordinate_system(float(lat), float(lon)))
@@ -208,7 +216,8 @@ def geometry_extractor_osm(locator, config, *, use_cache: bool = True):
     print("Removing unwanted buildings")
     surroundings = erase_no_surrounding_areas(all_surroundings, zone, area_with_buffer)
 
-    if not surroundings.shape[0] > 0:
+    is_empty = not surroundings.shape[0] > 0
+    if is_empty:
         print('No buildings were found within range based on buffer parameter.')
         # Create an empty surroundings file
         result = generate_empty_surroundings(surroundings.crs)
@@ -220,6 +229,23 @@ def geometry_extractor_osm(locator, config, *, use_cache: bool = True):
 
     # save to shapefile
     result.to_file(shapefile_out_path)
+
+    prov = dict(fetched.provenance)
+    details = dict(prov.get("details") or {})
+    details["buffer_m"] = buffer_m
+    if is_empty:
+        details["empty"] = True
+    record_input_provenance(
+        locator,
+        "surroundings",
+        shapefile_out_path,
+        source=prov.get("source") or source,
+        attribution=prov.get("attribution", ""),
+        license=prov.get("license"),
+        release=prov.get("release"),
+        url=prov.get("url"),
+        details=details,
+    )
 
 
 def main(config: cea.config.Configuration):

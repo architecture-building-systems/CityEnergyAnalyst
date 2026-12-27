@@ -16,6 +16,7 @@ import threading
 # CEA import
 import cea.inputlocator
 import cea.config
+from cea.datamanagement.provenance import record_input_provenance, verify_input_provenance
 
 # pyepwmorph import
 # pip install -e pyepwmorph for local dev
@@ -237,7 +238,42 @@ def morphing_workflow(locator, config):
     # morphed_data.write_to_file(os.path.join(morph_config.output_directory,
     #                                         f"{str(user_future_year)}_{user_climate_pathway}_{percentile_key}.epw"))
 
-    morphed_data.write_to_file(os.path.join(morph_config.output_directory,"weather.epw"))
+    # Capture verified base weather provenance before overwriting weather.epw
+    previous_weather = verify_input_provenance(locator)["entries"].get("weather")
+    base_weather = None
+    if previous_weather and previous_weather.get("status") == "verified":
+        if previous_weather.get("source") == "pyepwmorph" and previous_weather.get("details", {}).get("base_weather"):
+            base_weather = previous_weather["details"]["base_weather"]
+        else:
+            base_weather = {
+                k: previous_weather[k]
+                for k in ("source", "accessed_at", "url", "attribution", "details")
+                if previous_weather.get(k)
+            }
+
+    morphed_weather_path = os.path.join(morph_config.output_directory, "weather.epw")
+    morphed_data.write_to_file(morphed_weather_path)
+
+    details = {
+        "climate_pathway": user_climate_pathway,
+        "target_year": int(user_future_year),
+        "baseline_range": list(baseline_range),
+        "percentile": user_percentile,
+        "variables": list(user_variables),
+        "model_sources": list(model_sources),
+    }
+    if base_weather:
+        details["base_weather"] = base_weather
+
+    record_input_provenance(
+        locator,
+        "weather",
+        morphed_weather_path,
+        source="pyepwmorph",
+        attribution="pyepwmorph / CMIP6 (https://doi.org/10.1088/1742-6596/2600/8/082005)",
+        url="https://doi.org/10.1088/1742-6596/2600/8/082005",
+        details=details,
+    )
     
         
 

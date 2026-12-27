@@ -17,6 +17,7 @@ from cea.datamanagement.building_sources.base import (
     BuildingSourceAdapter,
     BuildingSourceUnavailableError,
 )
+from cea.datamanagement.provenance import OVERTURE_ATTRIBUTION, OVERTURE_LICENSE, OVERTURE_URL
 from cea.demand import constants
 
 logger = logging.getLogger(__name__)
@@ -187,6 +188,24 @@ def _numeric_series_if_present(gdf: gpd.GeoDataFrame, column: str) -> pd.Series 
     return parsed if parsed.notna().any() else None
 
 
+def _extract_dataset_counts(gdf: gpd.GeoDataFrame) -> dict[str, int]:
+    """Count primary upstream datasets referenced in Overture's ``sources`` column."""
+    if "sources" not in gdf.columns:
+        return {}
+    counts: dict[str, int] = {}
+    for raw_sources in gdf["sources"]:
+        if not isinstance(raw_sources, (list, tuple, np.ndarray)):
+            continue
+        for item in raw_sources:
+            if isinstance(item, dict):
+                dataset = item.get("dataset")
+                if isinstance(dataset, str) and dataset.strip():
+                    name = dataset.strip()
+                    counts[name] = counts.get(name, 0) + 1
+                    break
+    return dict(sorted(counts.items(), key=lambda pair: (-pair[1], pair[0])))
+
+
 class OvertureBuildingSource(BuildingSourceAdapter):
     """Adapter for Overture Maps ``building`` and ``building_part`` GeoParquet layers."""
 
@@ -207,8 +226,12 @@ class OvertureBuildingSource(BuildingSourceAdapter):
             use_cache=self.use_cache,
         )
         if layer is None or layer.empty:
-            return gpd.GeoDataFrame(geometry=[], crs="EPSG:4326")
-        return layer[layer.geometry.notna() & layer.geometry.intersects(polygon)].copy()
+            empty = gpd.GeoDataFrame(geometry=[], crs="EPSG:4326")
+            empty.attrs["overture_release"] = release
+            return empty
+        clipped = layer[layer.geometry.notna() & layer.geometry.intersects(polygon)].copy()
+        clipped.attrs["overture_release"] = release
+        return clipped
 
     def _fetch_raw_buildings(self, polygon: BaseGeometry) -> gpd.GeoDataFrame:
         return self._fetch_clipped("building", polygon)
@@ -230,12 +253,17 @@ class OvertureBuildingSource(BuildingSourceAdapter):
         buildings: gpd.GeoDataFrame,
         parts: gpd.GeoDataFrame,
     ) -> gpd.GeoDataFrame:
+        release = buildings.attrs.get("overture_release")
         if "building_id" not in parts.columns or "id" not in buildings.columns:
-            return pd.concat([buildings, parts], ignore_index=True)
+            merged = pd.concat([buildings, parts], ignore_index=True)
+            merged.attrs["overture_release"] = release
+            return merged
 
         parent_cols = [col for col in _PARENT_INHERITED_COLUMNS if col in buildings.columns]
         if not parent_cols:
-            return pd.concat([buildings, parts], ignore_index=True)
+            merged = pd.concat([buildings, parts], ignore_index=True)
+            merged.attrs["overture_release"] = release
+            return merged
 
         parents = buildings.dropna(subset=["id"]).drop_duplicates(subset=["id"]).set_index("id")
         enriched_parts = parts.copy()
@@ -244,7 +272,28 @@ class OvertureBuildingSource(BuildingSourceAdapter):
             existing = enriched_parts[col] if col in enriched_parts.columns else None
             enriched_parts[col] = existing.where(existing.notna(), inherited) if existing is not None else inherited
 
-        return pd.concat([buildings, enriched_parts], ignore_index=True)
+        merged = pd.concat([buildings, enriched_parts], ignore_index=True)
+        merged.attrs["overture_release"] = release
+        return merged
+
+    def _build_provenance(
+        self,
+        raw_buildings: gpd.GeoDataFrame,
+        *,
+        has_parts: bool,
+    ) -> dict:
+        details: dict = {"include_building_parts": has_parts}
+        datasets = _extract_dataset_counts(raw_buildings)
+        if datasets:
+            details["datasets"] = datasets
+        return {
+            "source": self.name,
+            "release": raw_buildings.attrs.get("overture_release"),
+            "license": OVERTURE_LICENSE,
+            "attribution": OVERTURE_ATTRIBUTION,
+            "url": OVERTURE_URL,
+            "details": details,
+        }
 
     def _normalize(self, gdf: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
         out = gpd.GeoDataFrame(index=gdf.index, geometry=gdf.geometry, crs="EPSG:4326")
