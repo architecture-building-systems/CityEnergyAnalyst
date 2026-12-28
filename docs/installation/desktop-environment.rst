@@ -59,5 +59,10 @@ On Windows, from the folder CEA was installed in, which is ``Documents\CityEnerg
 - ``CEA Console`` (shortcut)
 - ``Uninstall_CityEnergyAnalyst_<version>.exe``
 
+Then delete the shortcuts that opened them, if you have them:
+
+- ``CEA Console`` on the Desktop
+- ``CEA Console`` and ``Uninstall CityEnergy Analyst`` in the ``City Energy Analyst`` folder of the Start menu
+
 Keep the ``app`` folder, which holds CEA Desktop itself. If CEA was installed for all users, you need administrator rights
 to delete these.

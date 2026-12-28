@@ -23,7 +23,13 @@ jobs:
 
       - name: Get CEA version
         id: version
-        run: echo "version=$(grep __version__ cea/__init__.py | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+        run: |
+          version=$(grep __version__ cea/__init__.py | cut -d'"' -f2)
+          # Both 4.0.0-beta.9 and the PEP 440 forms, such as 2.2b0
+          prerelease=false
+          if [[ "$version" =~ [0-9][-_.]?(a|b|c|rc|pre|dev) ]]; then prerelease=true; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
 
       - name: Check lock file is up to date
         run: pixi lock --check
@@ -42,7 +48,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           draft: true
-          prerelease: ${{ contains(steps.version.outputs.version, '-') }}
+          prerelease: ${{ steps.version.outputs.prerelease }}
           name: v${{ steps.version.outputs.version }}
           tag_name: v${{ steps.version.outputs.version }}
           target_commitish: ${{ github.sha }}

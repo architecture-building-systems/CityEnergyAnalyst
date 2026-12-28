@@ -87,7 +87,8 @@ Build CEA Desktop
 
 - Run the ``Release`` workflow in the CityEnergyAnalyst-GUI_ repository with the same version number, for example
   ``4.0.0-beta.10``. It stops if the matching CEA release is not published or is missing files. Otherwise it creates a
-  draft release with the Windows and macOS installers.
+  draft release with the Windows and macOS installers. CEA Desktop only accepts versions written like ``4.0.0`` or
+  ``4.0.0-beta.10``, so any CEA release it should use needs a version in that form too, not ``4.0b10``.
 - Test the installers from the draft (see below) before publishing it. Users are offered the update as soon as it is
   published.
 
