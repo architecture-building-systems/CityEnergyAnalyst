@@ -142,10 +142,34 @@ def _final_energy_summary(locator, whatif_name):
             "unit": "MWh/yr",
         })
 
+    building_rows = df[df["type"] == "building"] if "type" in df.columns else df
+    plant_rows = df[df["type"] == "plant"] if "type" in df.columns else pd.DataFrame()
+
+    plant_supplied_cols: set[str] = set()
+    if not plant_rows.empty:
+        if "case_description" in plant_rows.columns:
+            descs = plant_rows["case_description"].fillna("").astype(str).str.strip()
+            if descs.str.startswith("DH").any():
+                plant_supplied_cols.add("DH_MWh")
+            if descs.str.startswith("DC").any():
+                plant_supplied_cols.add("DC_MWh")
+        else:
+            if "Qhs_sys_MWh" in plant_rows.columns and plant_rows["Qhs_sys_MWh"].sum() > 0:
+                plant_supplied_cols.add("DH_MWh")
+            if "Qcs_sys_MWh" in plant_rows.columns and plant_rows["Qcs_sys_MWh"].sum() > 0:
+                plant_supplied_cols.add("DC_MWh")
+
     # One figure per carrier, summed over buildings and plants. Not the service demand columns
     # (`*_sys_MWh`): a plant row repeats as demand the heat its buildings already count.
+    # Also omit plant-supplied DH/DC so carrier rows do not double-count network transfers
+    # alongside plant fuel and sum consistently with TOTAL_MWh.
     for col in df.columns:
-        if not col.endswith("_MWh") or col == "TOTAL_MWh" or col.endswith("_sys_MWh"):
+        if (
+            not col.endswith("_MWh")
+            or col == "TOTAL_MWh"
+            or col.endswith("_sys_MWh")
+            or col in plant_supplied_cols
+        ):
             continue
         total = float(df[col].sum())
         if total == 0:
@@ -156,9 +180,6 @@ def _final_energy_summary(locator, whatif_name):
             "value": round(total, 2),
             "unit": "MWh/yr",
         })
-
-    building_rows = df[df["type"] == "building"] if "type" in df.columns else df
-    plant_rows = df[df["type"] == "plant"] if "type" in df.columns else pd.DataFrame()
 
     return {
         "feature": "final-energy",

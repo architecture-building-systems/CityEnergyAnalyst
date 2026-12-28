@@ -92,13 +92,15 @@ def calc_pv_analytics_by_period(df: pd.DataFrame, period: str) -> Optional[pd.Da
         'PV_self_sufficiency[-]': _ratio(totals['matched'], totals['load']).to_numpy(),
         'hour_start': grouped['hour'].first().to_numpy(),
         'hour_end': grouped['hour'].last().to_numpy(),
+        'actual_selected_hours': grouped.size().to_numpy(),
     })
-    # A winter that wraps the year end (Jan-Feb + Dec) starts in December and ends in February.
+    # Any season that wraps the year end (e.g. Jan-Feb + Dec) starts after the gap and ends before it.
     if period == 'seasonally':
-        winter_hours = hours.loc[hours['period'] == 'Winter', 'hour'].to_numpy()
-        gaps = np.flatnonzero(np.diff(winter_hours) > 1)
-        if len(gaps):
-            winter = result['period'] == 'Winter'
-            result.loc[winter, 'hour_start'] = winter_hours[gaps[0] + 1]
-            result.loc[winter, 'hour_end'] = winter_hours[gaps[0]]
+        for season in result['period']:
+            season_hours_arr = hours.loc[hours['period'] == season, 'hour'].to_numpy()
+            gaps = np.flatnonzero(np.diff(season_hours_arr) > 1)
+            if len(gaps):
+                mask = result['period'] == season
+                result.loc[mask, 'hour_start'] = season_hours_arr[gaps[0] + 1]
+                result.loc[mask, 'hour_end'] = season_hours_arr[gaps[0]]
     return result
