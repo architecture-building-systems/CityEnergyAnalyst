@@ -147,6 +147,9 @@ Merge the Release Branch
 
 Publish the Release on GitHub
 -----------------------------
+- Check that the release has ``pyproject.toml``, ``pixi.lock``, ``SHA256SUMS`` and the CEA wheel attached. CEA Desktop
+  downloads them on first launch, so **publish the CEA release before the matching CityEnergyAnalyst-GUI release**. If any
+  are missing, new installs of that GUI version cannot start.
 - The release should be published so that it could be found on the CityEnergyAnalyst_ repository on GitHub. Add the
 installer you created in the previous step.
 - It is recommended to also publish a release on the CityEnergyAnalyst-GUI_ repository that corresponds to the version

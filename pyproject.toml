@@ -184,6 +184,7 @@ pvlib = "*" # has optional C extensions for solar calculations
 libpysal = "*"
 osmnx = ">=2.0.0"
 overturemaps = "*"
+cryptography = "*" # PyPI has no osx-64 wheel, which would need building on user machines
 
 # System dependencies with native libraries (fetch from conda-forge)
 fiona = "*"
