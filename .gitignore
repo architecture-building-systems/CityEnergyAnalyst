@@ -80,15 +80,12 @@ building_info.csv
 cea/demand/calc_tm.pyd
 cea/technologies/calc_radiator.pyd
 tests/.doit.db
-setup/Output/*
-setup/site-packages/*
 
 # euler batch job output files
 lsf.o*
 cea/utilities/trace-data.pickle
 doc/make.output.txt
 cea/.doit.db
-setup/cea_version.txt
 .doit.db
 
 docs/*.html
@@ -103,11 +100,6 @@ docs/*.html
 # Ignore ipython notebook checkpoints
 **/*.ipynb_checkpoints/
 *.~csv
-setup/Dependencies/Python.tar
-setup/Dependencies/Python/*
-setup/win-unpacked/*
-setup/CityEnergyAnalyst-GUI-win32-x64/*
-setup/Dependencies/cityenergyanalyst.tar.gz
 
 *.local
 # pixi environments

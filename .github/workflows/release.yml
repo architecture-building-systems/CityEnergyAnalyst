@@ -1,0 +1,50 @@
+# Drafts a CEA release with the files CEA Desktop downloads to build its environment (see
+# electron/cea/env.js in the CityEnergyAnalyst-GUI repo). The installers are built in that repo,
+# once this release is published.
+name: Draft CEA release
+
+on:
+  workflow_dispatch:
+
+jobs:
+  draft_release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Create the release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: prefix-dev/setup-pixi@v0.10.0
+        with:
+          pixi-version: v0.85.0
+          run-install: false
+
+      - name: Get CEA version
+        id: version
+        run: echo "version=$(grep __version__ cea/__init__.py | cut -d'"' -f2)" >> "$GITHUB_OUTPUT"
+
+      - name: Check lock file is up to date
+        run: pixi lock --check
+
+      - name: Collect environment files
+        run: |
+          mkdir release-files
+          pixi exec uv build --wheel --out-dir release-files .
+          rm -f release-files/.gitignore
+          cp pyproject.toml pixi.lock release-files/
+          cd release-files
+          sha256sum pyproject.toml pixi.lock cityenergyanalyst-*.whl > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create release draft
+        uses: softprops/action-gh-release@v3
+        with:
+          draft: true
+          prerelease: ${{ contains(steps.version.outputs.version, '-') }}
+          name: v${{ steps.version.outputs.version }}
+          tag_name: v${{ steps.version.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          files: release-files/*
+          fail_on_unmatched_files: true
