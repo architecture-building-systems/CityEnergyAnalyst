@@ -17,7 +17,6 @@ __status__ = "Production"
 
 import networkx as nx
 from sklearn.cluster import HDBSCAN
-from community import community_louvain
 
 class Clustering(object):
     _method = None
@@ -49,7 +48,10 @@ class Clustering(object):
         :return: list of cluster indexes
         """
         if Clustering._method == 'Louvain':
-            communities = community_louvain.best_partition(self.domain_network_graph)
+            communities = {node: index
+                           for index, community in enumerate(
+                               nx.community.louvain_communities(self.domain_network_graph))
+                           for node in community}
             self.cluster_indexes = self.derive_cluster_indexes(communities)
         elif Clustering._method == 'HDBSCAN':
             clustering_algorithm = HDBSCAN(min_samples=self.min_samples)
