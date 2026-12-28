@@ -76,28 +76,31 @@ def _empty_document() -> dict[str, Any]:
     return {"schema_version": PROVENANCE_SCHEMA_VERSION, "entries": {}}
 
 
-def read_input_provenance(locator) -> dict[str, Any]:
-    """Read ``inputs/provenance.json``, returning an empty document if missing or invalid."""
-    path = locator.get_input_provenance_file()
-    if not os.path.isfile(path):
-        return _empty_document()
+def _load_document(path: str) -> dict[str, Any]:
+    """Load a provenance file. Only an absent file is empty; an unreadable or invalid one raises."""
     try:
         with open(path, encoding="utf-8") as handle:
             data = json.load(handle)
-    except (OSError, json.JSONDecodeError, ValueError) as exc:
-        logger.warning("Could not read provenance file %s: %s", path, exc)
+    except FileNotFoundError:
         return _empty_document()
 
-    if not isinstance(data, dict):
-        return _empty_document()
-    entries = data.get("entries")
-    if not isinstance(entries, dict):
-        return _empty_document()
+    if not isinstance(data, dict) or not isinstance(data.get("entries"), dict):
+        raise ValueError("expected a JSON object with an 'entries' object")
     schema_version = data.get("schema_version")
     return {
         "schema_version": schema_version if isinstance(schema_version, int) else PROVENANCE_SCHEMA_VERSION,
-        "entries": dict(entries),
+        "entries": data["entries"],
     }
+
+
+def read_input_provenance(locator) -> dict[str, Any]:
+    """Read ``inputs/provenance.json``, returning an empty document if missing or invalid."""
+    path = locator.get_input_provenance_file()
+    try:
+        return _load_document(path)
+    except (OSError, ValueError) as exc:
+        logger.warning("Could not read provenance file %s: %s", path, exc)
+        return _empty_document()
 
 
 def _write_json_atomic(path: str, payload: dict[str, Any]) -> None:
@@ -130,7 +133,10 @@ def record_input_provenance(
     details: dict[str, Any] | None = None,
     accessed_at: str | None = None,
 ) -> dict[str, Any]:
-    """Record or update a single entry in ``inputs/provenance.json`` atomically."""
+    """Record or update a single entry in ``inputs/provenance.json`` atomically.
+
+    Raises if an existing file cannot be read, since replacing it would discard its other entries.
+    """
     abs_files = _normalize_input_paths(file_paths)
     rel_files = sorted(
         os.path.relpath(file_path, locator.scenario).replace("\\", "/")
@@ -152,7 +158,13 @@ def record_input_provenance(
 
     provenance_path = locator.get_input_provenance_file()
     with FileLock(provenance_lock_path(locator.scenario)):
-        data = read_input_provenance(locator)
+        try:
+            data = _load_document(provenance_path)
+        except ValueError as exc:
+            raise ValueError(
+                f"Could not record the source of '{key}' because {provenance_path} is invalid ({exc}). "
+                "Fix or delete the file, then try again."
+            ) from exc
         data["schema_version"] = PROVENANCE_SCHEMA_VERSION
         data["entries"][key] = entry
         _write_json_atomic(provenance_path, data)
@@ -165,7 +177,7 @@ def _resolve_within_scenario(scenario_real: str, rel_path: str) -> str | None:
     if not isinstance(rel_path, str) or not rel_path or os.path.isabs(rel_path):
         return None
     try:
-        # realpath raises ValueError for unusable paths, e.g. an embedded NUL
+        # realpath raises ValueError for unusable paths, e.g. an embedded NUL (on Windows, os.stat does)
         candidate = os.path.realpath(os.path.join(scenario_real, rel_path))
         if os.path.commonpath([scenario_real, candidate]) != scenario_real:
             return None
@@ -190,7 +202,7 @@ def _verify_entry(scenario_real: str, key: str, entry: dict[str, Any]) -> str:
             return "missing"
         try:
             st = os.stat(resolved)
-        except OSError:
+        except (OSError, ValueError):
             return "missing"
         if not stat.S_ISREG(st.st_mode):
             return "missing"
@@ -206,7 +218,7 @@ def _verify_entry(scenario_real: str, key: str, entry: dict[str, Any]) -> str:
 
     try:
         actual_hash = hash_files(abs_files, base_dir=scenario_real)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:  # ValueError: file name that cannot be encoded as UTF-8
         # Not cached: restoring read access does not change the stat signature
         logger.warning("Could not read files of provenance entry %s: %s", key, exc)
         return "missing"

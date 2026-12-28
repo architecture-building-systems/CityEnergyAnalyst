@@ -305,7 +305,37 @@ class TestProvenanceCore:
         assert verified["entries"]["evil"]["status"] == "missing"
         assert verified["attributions"] == []
 
-    def test_unusable_entry_does_not_block_other_entries(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("content", ["{not valid json", "[]", '{"entries": []}'])
+    def test_recording_does_not_replace_an_invalid_file(self, tmp_path, content):
+        _, locator = _make_scenario(tmp_path)
+        _write_weather(locator)
+        path = locator.get_input_provenance_file()
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(content)
+
+        with pytest.raises(ValueError, match="Fix or delete the file"):
+            record_input_provenance(locator, "weather", locator.get_weather_file(), source="user")
+        with open(path, encoding="utf-8") as handle:
+            assert handle.read() == content
+
+    def test_recording_does_not_replace_an_unreadable_file(self, tmp_path, monkeypatch):
+        _, locator = _make_scenario(tmp_path)
+        _write_weather(locator)
+        record_input_provenance(locator, "zone", locator.get_weather_file(), source="osm")
+
+        def unreadable(handle):
+            raise OSError("transient read failure")
+
+        with monkeypatch.context() as patched:
+            patched.setattr(provenance.json, "load", unreadable)
+            with pytest.raises(OSError, match="transient"):
+                record_input_provenance(locator, "weather", locator.get_weather_file(), source="user")
+        assert set(read_input_provenance(locator)["entries"]) == {"zone"}
+
+    @pytest.mark.parametrize(
+        "error", [PermissionError("unreadable"), UnicodeEncodeError("utf-8", "\udcff", 0, 1, "surrogates not allowed")]
+    )
+    def test_unusable_entry_does_not_block_other_entries(self, tmp_path, monkeypatch, error):
         _, locator = _make_scenario(tmp_path)
         _write_zone_shp(locator)
         _write_weather(locator)
@@ -315,7 +345,7 @@ class TestProvenanceCore:
 
         def unreadable_weather(paths, **kwargs):
             if any(path.endswith(".epw") for path in paths):
-                raise PermissionError("unreadable")
+                raise error
             return hash_files(paths, **kwargs)
 
         with monkeypatch.context() as patched:
