@@ -5,6 +5,8 @@ Trace the InputLocator calls in a selection of scripts.
 
 
 
+import ntpath
+import posixpath
 import sys
 import os
 import cea.api
@@ -100,6 +102,24 @@ def update_trace_data(config, locator, results_set, script_name, script_start,
             trace_data.add(('input', script_name, locator_method, file_path, file_name))
 
 
+def _migrate_file_path(file_path, scenario):
+    """Make the absolute ``file_path`` of an older trace output portable; keep a relative one.
+
+    The path may come from another operating system or from the scenario's location before it was
+    copied or moved, so look for the longest tail of it that exists in ``scenario``.
+    """
+    if not (ntpath.isabs(file_path) or posixpath.isabs(file_path)):
+        return file_path
+
+    parts = file_path.replace("\\", "/").split("/")
+    # A file name alone is not enough evidence that the file belongs to the scenario
+    for start in range(1, len(parts) - 1):
+        tail = [part for part in parts[start:] if part]
+        if os.path.isfile(os.path.join(scenario, *tail)):
+            return "/".join(tail)
+    return portable_path("/".join(parts), scenario)
+
+
 def meta_to_yaml(config, trace_data, meta_output_file):
     buildings = cea.inputlocator.InputLocator(config.scenario).get_zone_building_names()
 
@@ -155,10 +175,9 @@ def meta_to_yaml(config, trace_data, meta_output_file):
             else:
                 # make sure not to overwrite newer data!
                 locator_meta[method] = old_meta_data[method]
-                # files written by older versions hold absolute paths
-                old_path = locator_meta[method].get('file_path', '')
-                if os.path.isabs(old_path):
-                    locator_meta[method]['file_path'] = portable_path(old_path, config.scenario)
+                if 'file_path' in locator_meta[method]:
+                    locator_meta[method]['file_path'] = _migrate_file_path(
+                        locator_meta[method]['file_path'], config.scenario)
 
     with open(meta_output_file, 'w') as fp:
         yaml.dump(locator_meta, fp, indent=4)

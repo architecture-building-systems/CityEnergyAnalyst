@@ -3,6 +3,7 @@
 import os
 from types import SimpleNamespace
 
+import pytest
 import yaml
 
 from cea.inputlocator import InputLocator
@@ -35,3 +36,23 @@ def test_meta_to_yaml_writes_scenario_relative_paths(tmp_path, monkeypatch):
     written = yaml.safe_load(output.read_text())
     for method, path in (("get_total_demand", demand), ("get_zone_geometry", zone)):
         assert written[method]["file_path"] == os.path.relpath(path, scenario).replace("\\", "/")
+
+
+@pytest.mark.parametrize("old_path, expected", [
+    # written before the scenario was copied or moved, on either operating system
+    ("/home/alice/original/inputs/building-geometry/zone.shp", "inputs/building-geometry/zone.shp"),
+    (r"C:\Users\alice\original\inputs\building-geometry\zone.shp", "inputs/building-geometry/zone.shp"),
+    # not in this scenario: only the file name is kept
+    ("/home/alice/databases/weather.epw", "external/weather.epw"),
+    (r"C:\Users\alice\databases\weather.epw", "external/weather.epw"),
+    # a matching file name alone does not make it a scenario file
+    ("/home/alice/databases/notes.txt", "external/notes.txt"),
+    # already relative
+    ("outputs/deleted.csv", "outputs/deleted.csv"),
+])
+def test_old_paths_are_migrated(tmp_path, old_path, expected):
+    zone = tmp_path / "inputs" / "building-geometry" / "zone.shp"
+    zone.parent.mkdir(parents=True)
+    zone.touch()
+    (tmp_path / "notes.txt").touch()
+    assert trace_inputlocator._migrate_file_path(old_path, str(tmp_path)) == expected
