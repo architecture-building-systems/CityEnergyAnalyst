@@ -23,8 +23,7 @@ __status__ = "Production"
 
 
 PV_ANALYTICS = ['PV_generation_to_load[-]', 'PV_self_consumption[-]', 'PV_self_sufficiency[-]']
-# Hourly analytics are just the hourly ratios; they are reported per period.
-PV_ANALYTICS_PERIODS = ('daily', 'monthly', 'seasonally', 'annually')
+PV_ANALYTICS_PERIODS = ('hourly', 'daily', 'monthly', 'seasonally', 'annually')
 
 
 def district_pv_series(df: pd.DataFrame) -> pd.DataFrame:
@@ -41,6 +40,8 @@ def district_pv_series(df: pd.DataFrame) -> pd.DataFrame:
 
 def _period_labels(dates: pd.Series, period: str) -> pd.Series:
     """Label each hour with its reporting period (same labels as the other summary outputs)."""
+    if period == 'hourly':
+        return pd.Series([f"H_{i:04d}" for i in range(len(dates))], index=dates.index)
     if period == 'daily':
         days = dates.dt.date
         day_index = {day: f"D_{i:03d}" for i, day in enumerate(sorted(days.unique()))}
@@ -55,8 +56,8 @@ def _period_labels(dates: pd.Series, period: str) -> pd.Series:
 
 
 def _ratio(numerator: pd.Series, denominator: pd.Series) -> pd.Series:
-    """numerator / denominator, 0 where the denominator is 0."""
-    return (numerator / denominator.where(denominator != 0)).fillna(0.0)
+    """numerator / denominator, NaN where the denominator is 0."""
+    return numerator / denominator.where(denominator != 0)
 
 
 def calc_pv_analytics_by_period(df: pd.DataFrame, period: str) -> Optional[pd.DataFrame]:
