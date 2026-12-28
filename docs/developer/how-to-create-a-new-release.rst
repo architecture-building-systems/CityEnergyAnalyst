@@ -44,11 +44,6 @@ In python modules this can be achieved by::
     version_number = cea.__version__
 
 
-The NSIS installer (see section `Creating the installer`_) uses the helper tool
-``setup/get_version.exe`` to extract the version and write it to the file ``setup/cea_version.txt`` - if importing
-:py:mod:`cea` is not an option, you could explore this avenue too...
-
-
 Responsibility for version numbers
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -79,51 +74,23 @@ Update CHANGELOG
 - Update ``CHANGELOG.md`` with the latest changes from the outputs.
 
 
-Updating the CEA GUI interface
-------------------------------
+Draft the CEA release
+---------------------
 
-You'll need yarn_ and `Node.js <https://nodejs.org/en/>`_ installed.
+- Merge the version bump, then run the ``Draft CEA release`` workflow (``.github/workflows/release.yml``) in the
+  CityEnergyAnalyst_ repository. It creates a draft release with ``pyproject.toml``, ``pixi.lock``, the CEA wheel and
+  ``SHA256SUMS`` attached. CEA Desktop downloads these to build its environment.
+- Check the draft and **publish it before building CEA Desktop**.
 
-.. _yarn: https://classic.yarnpkg.com/en/docs/install/#windows-stable
+Build CEA Desktop
+-----------------
 
-For the installer to be able to pick up the newest version of the CEA GUI interface, make sure you
-
-- Pull the newest version of the ``CityEnergyAnalyst-GUI`` repository
-- Open CEA Console, navigate to the GitHub repo of the ``CityEnergyAnalyst-GUI`` repository
-- Type ``yarn``, wait for the command to complete (this will update packages if necessary)
-
-Creating the installer
-----------------------
-
-- First, make sure you have the Nullsoft Scriptable Installation System (NSIS) installed. See :docs:`how-to-set-up-nsis`
-- Next, make sure the command `cea-dev build` is configured properly. The configuration should look something like this::
-
-    (CEA) λ cea-config build
-    City Energy Analyst version 3.11.0
-    Configuring `cea build` with the following parameters:
-    - development:nsis = C:\Program Files (x86)\NSIS\Bin\makensis.exe
-      (default: )
-    - development:conda = C:\Users\darthoma\miniconda3\condabin\conda.bat
-      (default: )
-    - development:gui = c:\Users\darthoma\Documents\GitHub\CityEnergyAnalyst-GUI
-      (default: )
-    - development:yarn = C:\Users\darthoma\AppData\Roaming\npm\yarn.cmd
-      (default: )
-
-You can either edit the ``cea.config`` file directly or use ``cea-config build --nsis C:\...\makensis.exe --conda ...``.
-
-Note: The paths will be different on your system. Use the ``conda.bat`` in ``condabin`` of your Anaconda/Miniconda
-installation. The path to ``gui`` should be set to the repository folder of the CityEnergyAnalyst-GUI repository.
-
-- Install ``conda-pack`` by typing ``conda install conda-pack``.
-- Creating the installer is then as easy as ``cea-dev build``. This will run quite some time as it will create
-  a new conda environment for the version, conda-pack it, and do a lot of compressing.
-- Locate the installer in the CityEnergyAnalyst repository under ``setup/Output``.
-
-Create a Release Draft on GitHub
---------------------------------
-
-- Tag the release with the correct version number.
+- Run the ``Release`` workflow in the CityEnergyAnalyst-GUI_ repository with the same version number, for example
+  ``4.0.0-beta.10``. It stops if the matching CEA release is not published or is missing files. Otherwise it creates a
+  draft release with the Windows and macOS installers. CEA Desktop only accepts versions written like ``4.0.0`` or
+  ``4.0.0-beta.10``, so any CEA release it should use needs a version in that form too, not ``4.0b10``.
+- Test the installers from the draft (see below) before publishing it. Users are offered the update as soon as it is
+  published.
 
 Testing in a virtual machine
 ----------------------------
@@ -145,12 +112,12 @@ Merge the Release Branch
 - Update the "How to Cite" section inside CREDITS.md with the Zenodo link to the correct version and doi.
 - Merge the branch ``Release-x.x.x`` into master.
 
-Publish the Release on GitHub
------------------------------
-- The release should be published so that it could be found on the CityEnergyAnalyst_ repository on GitHub. Add the
-installer you created in the previous step.
-- It is recommended to also publish a release on the CityEnergyAnalyst-GUI_ repository that corresponds to the version
-on the CityEnergyAnalyst_ repository.
+Publish CEA Desktop
+-------------------
+
+- Publish the draft on the CityEnergyAnalyst-GUI_ repository.
+- Update the download links on the CEA website. Both the Windows and macOS installers are on the
+  CityEnergyAnalyst-GUI_ release.
 
 .. _CityEnergyAnalyst: https://github.com/architecture-building-systems/CityEnergyAnalyst
 .. _CityEnergyAnalyst-GUI: https://github.com/architecture-building-systems/CityEnergyAnalyst-GUI/releases
@@ -165,7 +132,7 @@ The documentation will be rendered via the readthedocs_ site, allowing future de
 to understand and build upon your work. CEA uses sphinx_ to document all module code, and GraphViz to render flow charts
 (please install Graphviz_ to view graphs).
 
-First, launch the CEA Console created by the installer and call (please address any errors (red text) which appears during the sphinx build)::
+First, open a shell with the CEA environment and call (please address any errors (red text) which appears during the sphinx build)::
 
  cea-doc html
 
@@ -183,8 +150,7 @@ Finally, check lockfile and schema updates before releasing:
   ``cityenergyanalyst`` entry (``pypi: ./``) without a ``version`` field.
 - If dependencies in ``pyproject.toml`` changed for the release, run ``pixi lock`` (enforced via
   ``pixi lock --check`` and ``--locked`` in Docker and CI) and regenerate ``environment.yml`` with
-  ``pixi run export-conda`` (which exports the slim ``prod`` environment). Update ``conda-lock.yml``
-  as well if the Windows installer (``.github/workflows/setup_build.yml``) needs the updated conda pins.
+  ``pixi run export-conda`` (which exports the slim ``prod`` environment).
 - If your code writes any new output variables or files, update ``CityEnergyAnalyst/cea/schemas.yml``
   accordingly.
 

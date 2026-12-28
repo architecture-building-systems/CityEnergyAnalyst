@@ -20,7 +20,6 @@ All seven developer how-tos live in [`how-tos/`](how-tos/).
 | [How to add a new script](how-tos/how-to-add-a-new-script-to-the-cea.md) | When extending CEA with a new feature. |
 | [How to test CEA](how-tos/how-to-test-the-cea.md) | When writing or running tests; understanding CI. |
 | [How to document CEA](how-tos/how-to-document-cea.md) | Docstrings, RST vs Markdown, and `cea html` / `cea glossary` / `cea graphviz`. |
-| [How to set up NSIS](how-tos/how-to-set-up-nsis.md) | When building the Windows installer locally. |
 | [How to publish CEA to Zenodo](how-tos/how-to-publish-cea.md) | When releasing a new version. |
 
 ## Other developer references (still in RST)
