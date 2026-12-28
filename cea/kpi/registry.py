@@ -44,8 +44,8 @@ _DEFINITIONS_DIR = Path(__file__).parent / "definitions"
 _SCHEMAS_PATH = Path(__file__).parents[1] / "schemas.yml"
 
 # Retired KPI ids -> the KPI that replaced them, so saved canvas cards keep working. Resolve
-# with ``KPI_ALIASES.get(kpi_id, kpi_id)`` wherever an id is looked up; aliases are not in the
-# registry, so the picker does not list them.
+# with :func:`get_kpi` wherever an id is looked up; aliases are not in the registry, so the
+# picker does not list them.
 KPI_ALIASES: dict[str, str] = {
     "final_energy.solar_share_pct": "final_energy.pv_generation_to_load_pct",
 }
@@ -174,6 +174,15 @@ def _locator_method_names() -> set[str]:
         for name in dir(InputLocator)
         if not name.startswith("_") and callable(getattr(InputLocator, name))
     }
+
+
+def get_kpi(kpi_id: str) -> KPIDefinition:
+    """Resolve ``KPI_ALIASES`` and return the matching :class:`KPIDefinition`."""
+    canonical_id = KPI_ALIASES.get(kpi_id, kpi_id)
+    registry = load_registry()
+    if canonical_id not in registry:
+        raise KPIDefinitionError(f"unknown KPI id '{kpi_id}'")
+    return registry[canonical_id]
 
 
 def kpis_for_feature(feature: str) -> Iterable[KPIDefinition]:
