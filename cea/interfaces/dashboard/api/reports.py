@@ -7,6 +7,7 @@ Endpoints:
   GET /reports/plot           — plot HTML div for a scenario + what-if + feature
 """
 
+import itertools
 import os
 from typing import Optional
 
@@ -117,6 +118,69 @@ def _demand_summary(locator):
     }
 
 
+def _plant_supplied_carrier_cols(
+    locator,
+    whatif_name: str,
+    building_rows: pd.DataFrame,
+    plant_rows: pd.DataFrame,
+    total_MWh: Optional[float],
+) -> set[str]:
+    """Return ``DH_MWh`` / ``DC_MWh`` for network types whose complete plant results replaced
+    building DH/DC in ``final_energy.csv``'s ``TOTAL_kWh``."""
+    if plant_rows.empty:
+        return set()
+
+    # Prefer the exact complete-network decision recorded by final_energy/main.py.
+    try:
+        cfg = locator.read_analysis_configuration(whatif_name)
+    except Exception:
+        cfg = None
+    if isinstance(cfg, dict) and "plant_supplied_types" in (cfg.get("metadata") or {}):
+        return {f"{nt}_MWh" for nt in cfg["metadata"]["plant_supplied_types"]}
+
+    # Fallback for legacy what-ifs without metadata.plant_supplied_types or CSV-only fixtures.
+    plant_by_type: dict[str, pd.DataFrame] = {}
+    if "case_description" in plant_rows.columns:
+        descs = plant_rows["case_description"].fillna("").astype(str).str.strip()
+        for nt in ("DH", "DC"):
+            mask = descs.str.startswith(nt)
+            if mask.any():
+                plant_by_type[nt] = plant_rows[mask]
+    else:
+        if "Qhs_sys_MWh" in plant_rows.columns and plant_rows["Qhs_sys_MWh"].sum() > 0:
+            plant_by_type["DH"] = plant_rows[plant_rows["Qhs_sys_MWh"] > 0]
+        if "Qcs_sys_MWh" in plant_rows.columns and plant_rows["Qcs_sys_MWh"].sum() > 0:
+            plant_by_type["DC"] = plant_rows[plant_rows["Qcs_sys_MWh"] > 0]
+
+    candidate_types = list(plant_by_type.keys())
+    if (
+        total_MWh is not None
+        and "TOTAL_MWh" in building_rows.columns
+        and "TOTAL_MWh" in plant_rows.columns
+    ):
+        building_total = float(building_rows["TOTAL_MWh"].sum())
+        building_net = {
+            nt: float(building_rows[f"{nt}_MWh"].sum()) if f"{nt}_MWh" in building_rows.columns else 0.0
+            for nt in candidate_types
+        }
+        plant_total = {
+            nt: float(plant_by_type[nt]["TOTAL_MWh"].sum())
+            for nt in candidate_types
+        }
+        tol = max(0.05, 1e-4 * abs(total_MWh))
+        for size in range(len(candidate_types), -1, -1):
+            for subset in itertools.combinations(candidate_types, size):
+                expected = (
+                    building_total
+                    - sum(building_net[nt] for nt in subset)
+                    + sum(plant_total[nt] for nt in subset)
+                )
+                if abs(expected - total_MWh) <= tol:
+                    return {f"{nt}_MWh" for nt in subset}
+
+    return {f"{nt}_MWh" for nt in candidate_types}
+
+
 def _final_energy_summary(locator, whatif_name):
     """Final-energy KPIs: annual MWh per carrier from final_energy_buildings.csv and the district
     total from final_energy.csv."""
@@ -132,32 +196,24 @@ def _final_energy_summary(locator, whatif_name):
     # The district total counts network heat and cold once, at the plant. Summing the rows'
     # TOTAL_MWh would count it twice (the buildings' DH / DC and the plant's fuel).
     kpis = []
+    total_MWh: Optional[float] = None
     district_path = locator.get_final_energy_file(whatif_name)
     if os.path.isfile(district_path):
         total_kWh = float(pd.read_csv(district_path, usecols=["TOTAL_kWh"])["TOTAL_kWh"].sum())
+        total_MWh = total_kWh / 1000.0
         kpis.append({
             "key": "TOTAL_MWh",
             "label": "Total final energy",
-            "value": round(total_kWh / 1000, 2),
+            "value": round(total_MWh, 2),
             "unit": "MWh/yr",
         })
 
     building_rows = df[df["type"] == "building"] if "type" in df.columns else df
     plant_rows = df[df["type"] == "plant"] if "type" in df.columns else pd.DataFrame()
 
-    plant_supplied_cols: set[str] = set()
-    if not plant_rows.empty:
-        if "case_description" in plant_rows.columns:
-            descs = plant_rows["case_description"].fillna("").astype(str).str.strip()
-            if descs.str.startswith("DH").any():
-                plant_supplied_cols.add("DH_MWh")
-            if descs.str.startswith("DC").any():
-                plant_supplied_cols.add("DC_MWh")
-        else:
-            if "Qhs_sys_MWh" in plant_rows.columns and plant_rows["Qhs_sys_MWh"].sum() > 0:
-                plant_supplied_cols.add("DH_MWh")
-            if "Qcs_sys_MWh" in plant_rows.columns and plant_rows["Qcs_sys_MWh"].sum() > 0:
-                plant_supplied_cols.add("DC_MWh")
+    plant_supplied_cols = _plant_supplied_carrier_cols(
+        locator, whatif_name, building_rows, plant_rows, total_MWh
+    )
 
     # One figure per carrier, summed over buildings and plants. Not the service demand columns
     # (`*_sys_MWh`): a plant row repeats as demand the heat its buildings already count.

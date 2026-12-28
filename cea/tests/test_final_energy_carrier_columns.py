@@ -301,3 +301,57 @@ def test_reports_keeps_dh_without_plant_rows(tmp_path):
     assert kpis["DH_MWh"] == pytest.approx(30.0)
     assert kpis["GRID_MWh"] == pytest.approx(5.0)
     assert kpis["DH_MWh"] + kpis["GRID_MWh"] == pytest.approx(kpis["TOTAL_MWh"])
+
+
+def test_reports_keeps_dh_when_network_is_partly_computed_csv_only(tmp_path):
+    from cea.interfaces.dashboard.api.reports import _final_energy_summary
+
+    locator = InputLocator(str(tmp_path))
+    summary = locator.get_final_energy_buildings_file("w1")
+    os.makedirs(os.path.dirname(summary))
+    # One surviving DH plant (fuel 12 MWh) whose network failed partially; TOTAL_kWh still counts
+    # building grid (2) + building DH (10) = 12 MWh and leaves plant fuel out.
+    pd.DataFrame({
+        "name": ["B1000", "P1"],
+        "type": ["building", "plant"],
+        "case_description": ["District", "DH plant"],
+        "DH_MWh": [10.0, 0.0],
+        "GRID_MWh": [2.0, 0.0],
+        "NATURALGAS_MWh": [0.0, 12.0],
+        "TOTAL_MWh": [12.0, 12.0],
+    }).to_csv(summary, index=False)
+    pd.DataFrame({"date": DATES, "TOTAL_kWh": [12000.0 / HOURS] * HOURS}).to_csv(
+        locator.get_final_energy_file("w1"), index=False)
+
+    kpis = {k["key"]: k["value"] for k in _final_energy_summary(locator, "w1")["kpis"]}
+
+    assert kpis["TOTAL_MWh"] == pytest.approx(12.0)
+    assert kpis["DH_MWh"] == pytest.approx(10.0)
+
+
+def test_reports_uses_plant_supplied_types_from_configuration(tmp_path):
+    from cea.interfaces.dashboard.api.reports import _final_energy_summary
+
+    locator = InputLocator(str(tmp_path))
+    summary = locator.get_final_energy_buildings_file("w1")
+    os.makedirs(os.path.dirname(summary))
+    pd.DataFrame({
+        "name": ["B1000", "P1"],
+        "type": ["building", "plant"],
+        "case_description": ["District", "DH plant"],
+        "DH_MWh": [10.0, 0.0],
+        "GRID_MWh": [2.0, 0.0],
+        "NATURALGAS_MWh": [0.0, 10.0],
+        "TOTAL_MWh": [12.0, 10.0],
+    }).to_csv(summary, index=False)
+    pd.DataFrame({"date": DATES, "TOTAL_kWh": [12000.0 / HOURS] * HOURS}).to_csv(
+        locator.get_final_energy_file("w1"), index=False)
+
+    # Even when plant total equals building DH, configuration.yml is the source of truth.
+    locator.write_analysis_configuration("w1", {"metadata": {"plant_supplied_types": []}})
+    kpis_partial = {k["key"]: k["value"] for k in _final_energy_summary(locator, "w1")["kpis"]}
+    assert kpis_partial["DH_MWh"] == pytest.approx(10.0)
+
+    locator.write_analysis_configuration("w1", {"metadata": {"plant_supplied_types": ["DH"]}})
+    kpis_complete = {k["key"]: k["value"] for k in _final_energy_summary(locator, "w1")["kpis"]}
+    assert "DH_MWh" not in kpis_complete
