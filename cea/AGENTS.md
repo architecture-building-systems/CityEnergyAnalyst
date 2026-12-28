@@ -14,6 +14,7 @@ Work is organised around scenarios (folders with `inputs/` and `outputs/`):
 - **No emoticons in code**: never add emoji or emoticons to code, comments, or print statements.
 - **British English**: use British English spelling in prose, UI copy, and docs.
 - **F-strings**: only use f-strings when interpolating variables.
+- **Persisted paths**: paths stored in or hashed for a scenario file must be scenario-relative with forward slashes; use `portable_path()` / `hash_files(..., base_dir=scenario)` from `cea/utilities/fingerprint.py`. Never persist absolute host paths.
 - **Test location**: all test files belong under `cea/tests/` only.
 - **Config in workers**: never mutate a shared `config` instance in worker functions; pass kwargs or build a new instance.
 - **Multiprocessing**: check `config.multiprocessing` before creating a `Pool`.

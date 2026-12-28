@@ -16,10 +16,12 @@ record per KPI:
           "computed_at": "2026-05-05T18:42:00+00:00",
           "upstream_outputs_hash": "...",
           "kpi_definition_hash": "...",
-          "sources_read": ["..."]
+          "sources_read": ["outputs/data/demand/Total_demand.csv"]
         }
       }
     }
+
+``sources_read`` paths are scenario-relative, never absolute host paths.
 
 Writes are atomic via temp-file + ``os.replace`` so a crashed
 process can never leave the JSON half-written. Reads return ``{}``

@@ -12,6 +12,7 @@ from datetime import datetime
 import cea.inputlocator
 import yaml
 import cea.utilities.doc_schemas
+from cea.utilities.fingerprint import portable_path
 
 __author__ = "Daren Thomas & Jack Hawthorne"
 __copyright__ = "Copyright 2018, Architecture and Building Systems - ETH Zurich"
@@ -117,7 +118,7 @@ def meta_to_yaml(config, trace_data, meta_output_file):
             locator_meta[locator_method]['used_by'] = []
             print("Getting schema for {file_full_path}".format(file_full_path=file_full_path))
             locator_meta[locator_method]['schema'] = cea.utilities.doc_schemas.read_schema_details(file_full_path, file_type, buildings)
-            locator_meta[locator_method]['file_path'] = file_full_path
+            locator_meta[locator_method]['file_path'] = portable_path(file_full_path, config.scenario)
             locator_meta[locator_method]['file_type'] = file_type
             locator_meta[locator_method]['description'] = eval('cea.inputlocator.InputLocator(cea.config).' + str(
                 locator_method) + '.__doc__')
@@ -154,6 +155,10 @@ def meta_to_yaml(config, trace_data, meta_output_file):
             else:
                 # make sure not to overwrite newer data!
                 locator_meta[method] = old_meta_data[method]
+                # files written by older versions hold absolute paths
+                old_path = locator_meta[method].get('file_path', '')
+                if os.path.isabs(old_path):
+                    locator_meta[method]['file_path'] = portable_path(old_path, config.scenario)
 
     with open(meta_output_file, 'w') as fp:
         yaml.dump(locator_meta, fp, indent=4)
