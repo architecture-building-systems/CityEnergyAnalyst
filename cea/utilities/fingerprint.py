@@ -106,7 +106,7 @@ def hash_folder(
     return outer.hexdigest()
 
 
-def hash_files(paths: Sequence[str]) -> str:
+def hash_files(paths: Sequence[str], *, base_dir: str | None = None) -> str:
     """SHA256 fingerprint over an explicit list of files.
 
     The list is sorted so call order doesn't matter. Each file
@@ -115,11 +115,23 @@ def hash_files(paths: Sequence[str]) -> str:
     rather than raising — callers checking "did anything change?" want
     to see "this file disappeared" as a state change, not as an
     exception.
+
+    When ``base_dir`` is given, paths are normalised relative to
+    ``base_dir`` (with forward slashes) and sorted by that relative
+    path so the resulting hash is portable across moved or copied
+    directories.
     """
     outer = hashlib.sha256()
-    for file_path in sorted(paths):
+    if base_dir is None:
+        entries = sorted((file_path.replace("\\", "/"), file_path) for file_path in paths)
+    else:
+        entries = sorted(
+            (os.path.relpath(file_path, base_dir).replace("\\", "/"), file_path)
+            for file_path in paths
+        )
+    for key_path, file_path in entries:
         inner = hashlib.sha256()
-        inner.update(file_path.replace("\\", "/").encode("utf-8"))
+        inner.update(key_path.encode("utf-8"))
         if not os.path.isfile(file_path):
             inner.update(b"<missing>")
         else:

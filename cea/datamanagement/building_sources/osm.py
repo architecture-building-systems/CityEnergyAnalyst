@@ -14,6 +14,7 @@ from cea.datamanagement.building_sources.base import (
     BuildingSourceUnavailableError,
     NoBuildingsFoundError,
 )
+from cea.datamanagement.provenance import OSM_ATTRIBUTION, OSM_LICENSE, OSM_URL
 
 
 @contextmanager
@@ -74,3 +75,20 @@ class OsmBuildingSource(BuildingSourceAdapter):
                 raise BuildingSourceUnavailableError(
                     f"OpenStreetMap (Overpass) building parts request failed: {exc}"
                 ) from exc
+
+    def _build_provenance(
+        self,
+        raw_buildings: gpd.GeoDataFrame,
+        *,
+        has_parts: bool,
+    ) -> dict:
+        return {
+            "source": self.name,
+            "license": OSM_LICENSE,
+            "attribution": OSM_ATTRIBUTION,
+            "url": OSM_URL,
+            "details": {
+                "overpass_url": getattr(osmnx.settings, "overpass_url", None),
+                "include_building_parts": has_parts,
+            },
+        }

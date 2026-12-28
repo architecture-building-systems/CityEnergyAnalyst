@@ -3,7 +3,8 @@
 import logging
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Any
 
 import geopandas as gpd
 import pandas as pd
@@ -30,6 +31,7 @@ class BuildingFetchResult:
     gdf: gpd.GeoDataFrame
     source_label: str
     has_building_parts: bool = False
+    provenance: dict[str, Any] = field(default_factory=dict)
 
 
 class BuildingSource(ABC):
@@ -72,6 +74,7 @@ class BuildingSourceAdapter(BuildingSource):
                 gdf=gpd.GeoDataFrame(geometry=buildings["geometry"], crs="EPSG:4326"),
                 source_label=self.label,
                 has_building_parts=False,
+                provenance=self._build_provenance(buildings, has_parts=False),
             )
 
         has_parts = False
@@ -81,11 +84,22 @@ class BuildingSourceAdapter(BuildingSource):
                 buildings = self._merge_parts(buildings, parts)
                 has_parts = True
 
+        provenance = self._build_provenance(buildings, has_parts=has_parts)
         return BuildingFetchResult(
             gdf=self._normalize(buildings),
             source_label=self.label,
             has_building_parts=has_parts,
+            provenance=provenance,
         )
+
+    def _build_provenance(
+        self,
+        raw_buildings: gpd.GeoDataFrame,
+        *,
+        has_parts: bool,
+    ) -> dict[str, Any]:
+        """Build structured provenance metadata before ``_normalize`` drops raw columns."""
+        return {"source": self.name}
 
     @abstractmethod
     def _fetch_raw_buildings(self, polygon: BaseGeometry) -> gpd.GeoDataFrame:
@@ -132,15 +146,29 @@ class FallbackBuildingSource(BuildingSource):
     ) -> BuildingFetchResult:
         last_error: Exception | None = None
         unavailable_error: BuildingSourceUnavailableError | None = None
+        failed_sources: list[str] = []
         for index, source in enumerate(self.sources):
             try:
-                return source.fetch(
+                result = source.fetch(
                     polygon,
                     include_parts=include_parts,
                     geometry_only=geometry_only,
                 )
+                if failed_sources:
+                    provenance = dict(result.provenance)
+                    details = dict(provenance.get("details") or {})
+                    details["fallback_from"] = list(failed_sources)
+                    provenance["details"] = details
+                    return BuildingFetchResult(
+                        gdf=result.gdf,
+                        source_label=result.source_label,
+                        has_building_parts=result.has_building_parts,
+                        provenance=provenance,
+                    )
+                return result
             except (BuildingSourceUnavailableError, NoBuildingsFoundError) as exc:
                 last_error = exc
+                failed_sources.append(source.name)
                 if isinstance(exc, BuildingSourceUnavailableError) and unavailable_error is None:
                     unavailable_error = exc
                 if index + 1 < len(self.sources):

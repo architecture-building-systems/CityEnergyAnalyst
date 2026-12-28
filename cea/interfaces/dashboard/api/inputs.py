@@ -8,7 +8,7 @@ import traceback
 import warnings
 from collections import defaultdict
 from contextlib import redirect_stdout
-from typing import Dict, Any, Literal
+from typing import Dict, Any, Literal, Optional
 import zipfile
 
 from fastapi.responses import StreamingResponse
@@ -16,7 +16,7 @@ import geopandas
 import pandas as pd
 from fastapi import APIRouter, HTTPException, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 import cea.config
 import cea.databases
@@ -28,6 +28,7 @@ from cea.datamanagement.databases_verification import (
     OPTIONAL_COLUMNS_ZONE_GEOMETRY,
     verify_zone_attributes,
 )
+from cea.datamanagement.provenance import verify_input_provenance
 from cea.datamanagement.utils import VOID_FLOORS_COLUMN
 from cea.interfaces.dashboard.lib.logs import getCEAServerLogger
 import cea.schemas
@@ -103,6 +104,44 @@ NETWORK_KEYS = ['dc', 'dh']
 @router.get("/")
 async def get_keys():
     return {'buildingProperties': list(INPUT_KEYS), 'geoJSONs': GEOJSON_KEYS}
+
+
+class ProvenanceEntryResponse(BaseModel):
+    # provenance.json can be edited by hand, so incomplete or malformed fields fall back to
+    # their defaults instead of failing the whole response.
+    source: str = ""
+    accessed_at: str = ""
+    release: Optional[str] = None
+    license: Optional[str] = None
+    attribution: str = ""
+    url: Optional[str] = None
+    files: list[str] = Field(default_factory=list)
+    files_hash: str = ""
+    status: Literal["verified", "stale", "missing"]
+    details: Dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("*", mode="wrap")
+    @classmethod
+    def _use_default_if_malformed(cls, value, handler, info):
+        try:
+            return handler(value)
+        except ValidationError:
+            field = cls.model_fields[info.field_name]
+            if field.is_required():
+                raise
+            return field.get_default(call_default_factory=True)
+
+
+class ScenarioProvenanceResponse(BaseModel):
+    schema_version: int
+    entries: Dict[str, ProvenanceEntryResponse] = Field(default_factory=dict)
+    attributions: list[str] = Field(default_factory=list)
+
+
+@router.get('/provenance', response_model=ScenarioProvenanceResponse)
+async def get_input_provenance(scenario: CEAScenario):
+    locator = cea.inputlocator.InputLocator(scenario)
+    return await run_in_threadpool(verify_input_provenance, locator)
 
 
 @router.get('/building-properties/{db}')

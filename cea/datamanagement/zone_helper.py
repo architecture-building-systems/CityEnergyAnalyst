@@ -22,6 +22,7 @@ from cea.datamanagement.databases_verification import COLUMNS_ZONE, MINIMUM_STOR
 from cea.datamanagement.utils import VOID_HEIGHT_COLUMN
 from cea.demand import constants
 from cea.datamanagement.building_sources import get_building_source
+from cea.datamanagement.provenance import record_input_provenance
 from cea.datamanagement.constants import (
     OSM_BUILDING_CATEGORIES,
     OTHER_OSM_CATEGORIES_UNCONDITIONED,
@@ -411,10 +412,14 @@ def zone_helper(locator, config, *, use_cache: bool = True):
     locator.ensure_parent_folder_exists(zone_output_path)
 
     # get zone.shp file and save in folder location
-    zone_df = polygon_to_zone(buildings_floors, buildings_floors_below_ground, buildings_height,
-                              buildings_height_below_ground,
-                              fix_overlapping, include_building_parts,
-                              poly, source=source, use_cache=use_cache)
+    fetched = get_building_source(source, use_cache=use_cache).fetch(
+        poly['geometry'].values[0],
+        include_parts=include_building_parts,
+    )
+    zone_df = _build_zone_from_fetched(
+        fetched, buildings_floors, buildings_floors_below_ground, buildings_height,
+        buildings_height_below_ground, fix_overlapping, include_building_parts, poly,
+    )
 
     # USE_A zone.shp file contents to get the contents of occupancy.dbf and age.dbf
     typology_df = calculate_typology_file(
@@ -422,6 +427,19 @@ def zone_helper(locator, config, *, use_cache: bool = True):
 
     # write zone.shp file
     write_zone_shp(typology_df, poly, locator)
+
+    prov = dict(fetched.provenance)
+    record_input_provenance(
+        locator,
+        "zone",
+        zone_output_path,
+        source=prov.get("source") or source,
+        attribution=prov.get("attribution", ""),
+        license=prov.get("license"),
+        release=prov.get("release"),
+        url=prov.get("url"),
+        details=prov.get("details"),
+    )
 
 def calc_category(standard_db, year_array):
     def category_assignment(year):
@@ -573,14 +591,8 @@ def calculate_age(zone_df, year_construction):
     return zone_df
 
 
-def polygon_to_zone(buildings_floors, buildings_floors_below_ground, buildings_height, buildings_height_below_ground,
-                    fix_overlapping, include_building_parts, poly, source="auto", use_cache: bool = True):
-
-    # get all footprints in the district from the selected source (auto: OSM -> Overture fallback)
-    fetched = get_building_source(source, use_cache=use_cache).fetch(
-        poly['geometry'].values[0],
-        include_parts=include_building_parts,
-    )
+def _build_zone_from_fetched(fetched, buildings_floors, buildings_floors_below_ground, buildings_height,
+                             buildings_height_below_ground, fix_overlapping, include_building_parts, poly):
     shapefile = fetched.gdf
     source_label = fetched.source_label
     if include_building_parts and fetched.has_building_parts:
@@ -615,6 +627,20 @@ def polygon_to_zone(buildings_floors, buildings_floors_below_ground, buildings_h
         shapefile["name"] = ["B" + str(x + 1000) for x in range(shapefile.shape[0])]
 
     return shapefile
+
+
+def polygon_to_zone(buildings_floors, buildings_floors_below_ground, buildings_height, buildings_height_below_ground,
+                    fix_overlapping, include_building_parts, poly, source="auto", use_cache: bool = True):
+
+    # get all footprints in the district from the selected source (auto: OSM -> Overture fallback)
+    fetched = get_building_source(source, use_cache=use_cache).fetch(
+        poly['geometry'].values[0],
+        include_parts=include_building_parts,
+    )
+    return _build_zone_from_fetched(
+        fetched, buildings_floors, buildings_floors_below_ground, buildings_height,
+        buildings_height_below_ground, fix_overlapping, include_building_parts, poly,
+    )
 
 
 def clean_geometries(gdf):

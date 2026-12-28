@@ -105,3 +105,12 @@ def kpi_status_lock_path(scenario: str) -> str:
     status_path = InputLocator(scenario).get_kpi_status_file()
     os.makedirs(os.path.dirname(status_path), exist_ok=True)
     return f"{status_path}.lock"
+
+
+def provenance_lock_path(scenario: str) -> str:
+    """Sidecar lock path for ``inputs/provenance.json`` writes."""
+    from cea.inputlocator import InputLocator
+
+    provenance_path = InputLocator(scenario).get_input_provenance_file()
+    os.makedirs(os.path.dirname(provenance_path), exist_ok=True)
+    return f"{provenance_path}.lock"

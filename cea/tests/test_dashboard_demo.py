@@ -631,6 +631,7 @@ _EXPECTED_DEMO_ROUTES = {
     ("GET", "/scenarios/{demo_id}/inputs/databases"),
     ("GET", "/scenarios/{demo_id}/inputs/databases/check"),
     ("GET", "/scenarios/{demo_id}/inputs/geojson/{kind}"),
+    ("GET", "/scenarios/{demo_id}/inputs/provenance"),
     ("GET", "/scenarios/{demo_id}/kpis/"),
     ("GET", "/scenarios/{demo_id}/kpis/registry"),
     ("GET", "/scenarios/{demo_id}/kpis/{kpi_id}/parameters"),
