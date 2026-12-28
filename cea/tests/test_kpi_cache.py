@@ -1,6 +1,8 @@
 """The KPI cache gate: a hit depends on the source file, definition and args, not on `inputs/`."""
 
+import hashlib
 import os
+import shutil
 
 import pandas as pd
 import pytest
@@ -83,6 +85,54 @@ def test_force_recomputes(locator, computes):
     _write_pv_totals(locator, 100.0)
     _compute(locator)
     _compute(locator, force=True)
+    assert len(computes) == 2
+
+
+def test_a_copied_scenario_is_still_a_hit(tmp_path, computes):
+    original = InputLocator(str(tmp_path / "original"))
+    _write_pv_totals(original, 100.0)
+    first = _compute(original)
+
+    copy = InputLocator(str(tmp_path / "copy"))
+    shutil.copytree(original.scenario, copy.scenario)
+
+    second = _compute(copy)
+    assert second.value == first.value
+    assert second.sources_read == first.sources_read
+    assert len(computes) == 1
+
+
+def test_the_status_file_holds_no_host_path(locator):
+    _write_pv_totals(locator, 100.0)
+    result = _compute(locator)
+
+    expected = os.path.relpath(locator.PV_total_buildings("PV1"), locator.scenario).replace("\\", "/")
+    (record,) = status.read_status(locator.scenario)["kpis"].values()
+    assert result.sources_read == record["sources_read"] == [expected]
+    with open(locator.get_kpi_status_file(), encoding="utf-8") as handle:
+        assert os.path.basename(locator.scenario) not in handle.read()
+
+
+def test_a_record_with_absolute_paths_recomputes_once(locator, computes):
+    _write_pv_totals(locator, 100.0)
+    _compute(locator)
+
+    # What older versions wrote: the absolute path, in the record and in the hash
+    source = locator.PV_total_buildings("PV1")
+    with open(source, "rb") as handle:
+        inner = hashlib.sha256(source.replace("\\", "/").encode("utf-8") + handle.read())
+    key = next(iter(status.read_status(locator.scenario)["kpis"]))
+    record = status.read_kpi(locator.scenario, key)
+    old_hash = hashlib.sha256(inner.digest()).hexdigest()
+    status.write_kpi(
+        locator.scenario, key, {**record, "sources_read": [source], "upstream_outputs_hash": old_hash}
+    )
+
+    _compute(locator)
+    assert len(computes) == 2
+    assert not os.path.isabs(status.read_kpi(locator.scenario, key)["sources_read"][0])
+
+    _compute(locator)
     assert len(computes) == 2
 
 

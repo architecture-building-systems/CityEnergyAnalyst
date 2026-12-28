@@ -6,7 +6,8 @@ Hashes:
 
 * ``upstream_outputs_hash`` — file hash of the source CSV(s) the
   KPI's formula reads (``hash_files``). Catches "did the upstream
-  CEA tool re-run since I last computed this KPI?".
+  CEA tool re-run since I last computed this KPI?". Paths are hashed
+  relative to the scenario, so a copied or moved scenario still hits.
 * ``kpi_definition_hash`` — attached to the
   :class:`KPIDefinition` at registry load (canonical-JSON SHA256 of
   the yml entry). Catches "did the formula or unit change?".
@@ -37,6 +38,7 @@ calls hit the cache.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any, Mapping, Optional
 
 from cea.inputlocator import InputLocator
@@ -49,7 +51,7 @@ from cea.kpi.resolver import (
     effective_locator_args,
 )
 from cea.kpi.status import read_kpi, write_kpi, clear_kpi as _clear_kpi
-from cea.utilities.fingerprint import hash_files, hash_payload
+from cea.utilities.fingerprint import hash_files, hash_payload, portable_path
 
 __author__ = "Zhongming Shi"
 __copyright__ = "Copyright 2026, UUEN PTE. LTD."
@@ -74,6 +76,7 @@ def compute_kpi_cached(
     Returns the stored value if all three hashes match what's on
     disk; otherwise recomputes via the resolver, writes the new
     record to ``kpi_status.json``, and returns the fresh result.
+    ``sources_read`` is scenario-relative on both paths.
 
     ``locator_args_override`` carries per-card user choices (e.g.
     ``panel_type=amorphous``). Two cards with different overrides
@@ -100,7 +103,7 @@ def compute_kpi_cached(
     source_path = _resolve_source_path(kpi, locator, merged_args)
     sources = [source_path]
 
-    upstream_hash = hash_files(sources)
+    upstream_hash = hash_files(sources, base_dir=scenario)
     definition_hash = getattr(kpi, "definition_hash", "")
 
     if not force:
@@ -110,7 +113,9 @@ def compute_kpi_cached(
                 kpi_id=kpi_id,
                 value=float(cached["value"]),
                 unit=str(cached.get("unit", kpi.unit)),
-                sources_read=list(cached.get("sources_read", sources)),
+                sources_read=list(
+                    cached.get("sources_read", [portable_path(source_path, scenario)])
+                ),
                 computed_at=str(cached.get("computed_at", "")),
             )
 
@@ -125,7 +130,12 @@ def compute_kpi_cached(
     # the source of truth for "what files did this KPI actually
     # read?".
     final_upstream_hash = (
-        hash_files(result.sources_read) if result.sources_read else upstream_hash
+        hash_files(result.sources_read, base_dir=scenario)
+        if result.sources_read
+        else upstream_hash
+    )
+    result = replace(
+        result, sources_read=[portable_path(path, scenario) for path in result.sources_read]
     )
     write_kpi(
         scenario,

@@ -12,7 +12,8 @@ Three primitives:
 * :func:`hash_files`   — SHA256 over a sorted sequence of files. Same
   shape as ``hash_folder`` but for an explicit list rather than a
   folder walk — handy when only a few specific files matter (e.g. the
-  CSVs a single KPI reads).
+  CSVs a single KPI reads). Paths are hashed relative to a required
+  ``base_dir`` (see :func:`portable_path`), never as host paths.
 
 * :func:`hash_payload` — SHA256 over a JSON-serialisable object using
   canonical encoding (``sort_keys=True``, no whitespace). Identical
@@ -106,7 +107,24 @@ def hash_folder(
     return outer.hexdigest()
 
 
-def hash_files(paths: Sequence[str], *, base_dir: str | None = None) -> str:
+def portable_path(path: str, base_dir: str) -> str:
+    """Forward-slash path of ``path`` relative to ``base_dir``, without any host path.
+
+    Use it for every path persisted in or hashed for a scenario, so the
+    record survives the scenario being copied, moved or remounted. A file
+    outside ``base_dir`` (including one on another Windows drive) has no
+    portable location, so it becomes ``external/<file name>``.
+    """
+    try:
+        rel_path = os.path.relpath(path, base_dir).replace("\\", "/")
+    except ValueError:  # Windows: path and base_dir are on different drives
+        rel_path = ".."
+    if rel_path.split("/", 1)[0] == "..":
+        return f"external/{os.path.basename(path)}"
+    return rel_path
+
+
+def hash_files(paths: Sequence[str], *, base_dir: str) -> str:
     """SHA256 fingerprint over an explicit list of files.
 
     The list is sorted so call order doesn't matter. Each file
@@ -116,19 +134,12 @@ def hash_files(paths: Sequence[str], *, base_dir: str | None = None) -> str:
     to see "this file disappeared" as a state change, not as an
     exception.
 
-    When ``base_dir`` is given, paths are normalised relative to
-    ``base_dir`` (with forward slashes) and sorted by that relative
-    path so the resulting hash is portable across moved or copied
-    directories.
+    Paths are hashed and sorted as :func:`portable_path` relative to
+    ``base_dir`` (normally the scenario), so the hash is the same for a
+    moved or copied directory.
     """
     outer = hashlib.sha256()
-    if base_dir is None:
-        entries = sorted((file_path.replace("\\", "/"), file_path) for file_path in paths)
-    else:
-        entries = sorted(
-            (os.path.relpath(file_path, base_dir).replace("\\", "/"), file_path)
-            for file_path in paths
-        )
+    entries = sorted((portable_path(file_path, base_dir), file_path) for file_path in paths)
     for key_path, file_path in entries:
         inner = hashlib.sha256()
         inner.update(key_path.encode("utf-8"))

@@ -5,6 +5,8 @@ Trace the InputLocator calls in a selection of scripts.
 
 
 
+import ntpath
+import posixpath
 import sys
 import os
 import cea.api
@@ -12,6 +14,7 @@ from datetime import datetime
 import cea.inputlocator
 import yaml
 import cea.utilities.doc_schemas
+from cea.utilities.fingerprint import portable_path
 
 __author__ = "Daren Thomas & Jack Hawthorne"
 __copyright__ = "Copyright 2018, Architecture and Building Systems - ETH Zurich"
@@ -99,6 +102,25 @@ def update_trace_data(config, locator, results_set, script_name, script_start,
             trace_data.add(('input', script_name, locator_method, file_path, file_name))
 
 
+def _migrate_file_path(file_path, scenario):
+    """Make the absolute ``file_path`` of an older trace output portable; keep a relative one.
+
+    The path may come from another operating system or from the scenario's location before it was
+    copied or moved, so look for the longest tail of it that exists in ``scenario``.
+    """
+    if not (ntpath.isabs(file_path) or posixpath.isabs(file_path)):
+        return file_path
+
+    # Resolve ".." first: older versions wrote files outside the scenario as "<scenario>/../<file>"
+    parts = posixpath.normpath(file_path.replace("\\", "/")).split("/")
+    # A file name alone is not enough evidence that the file belongs to the scenario
+    for start in range(1, len(parts) - 1):
+        tail = [part for part in parts[start:] if part]
+        if os.path.isfile(os.path.join(scenario, *tail)):
+            return "/".join(tail)
+    return portable_path("/".join(parts), scenario)
+
+
 def meta_to_yaml(config, trace_data, meta_output_file):
     buildings = cea.inputlocator.InputLocator(config.scenario).get_zone_building_names()
 
@@ -117,7 +139,7 @@ def meta_to_yaml(config, trace_data, meta_output_file):
             locator_meta[locator_method]['used_by'] = []
             print("Getting schema for {file_full_path}".format(file_full_path=file_full_path))
             locator_meta[locator_method]['schema'] = cea.utilities.doc_schemas.read_schema_details(file_full_path, file_type, buildings)
-            locator_meta[locator_method]['file_path'] = file_full_path
+            locator_meta[locator_method]['file_path'] = portable_path(file_full_path, config.scenario)
             locator_meta[locator_method]['file_type'] = file_type
             locator_meta[locator_method]['description'] = eval('cea.inputlocator.InputLocator(cea.config).' + str(
                 locator_method) + '.__doc__')
@@ -154,6 +176,9 @@ def meta_to_yaml(config, trace_data, meta_output_file):
             else:
                 # make sure not to overwrite newer data!
                 locator_meta[method] = old_meta_data[method]
+                if 'file_path' in locator_meta[method]:
+                    locator_meta[method]['file_path'] = _migrate_file_path(
+                        locator_meta[method]['file_path'], config.scenario)
 
     with open(meta_output_file, 'w') as fp:
         yaml.dump(locator_meta, fp, indent=4)
