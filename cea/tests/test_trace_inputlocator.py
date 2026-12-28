@@ -45,14 +45,19 @@ def test_meta_to_yaml_writes_scenario_relative_paths(tmp_path, monkeypatch):
     # not in this scenario: only the file name is kept
     ("/home/alice/databases/weather.epw", "external/weather.epw"),
     (r"C:\Users\alice\databases\weather.epw", "external/weather.epw"),
+    # outside the scenario, but next to it
+    ("/project/scenario/../weather/weather.epw", "external/weather.epw"),
+    (r"C:\project\scenario\..\weather\weather.epw", "external/weather.epw"),
     # a matching file name alone does not make it a scenario file
     ("/home/alice/databases/notes.txt", "external/notes.txt"),
     # already relative
     ("outputs/deleted.csv", "outputs/deleted.csv"),
 ])
 def test_old_paths_are_migrated(tmp_path, old_path, expected):
-    zone = tmp_path / "inputs" / "building-geometry" / "zone.shp"
-    zone.parent.mkdir(parents=True)
-    zone.touch()
-    (tmp_path / "notes.txt").touch()
-    assert trace_inputlocator._migrate_file_path(old_path, str(tmp_path)) == expected
+    scenario = tmp_path / "scenario"
+    zone = scenario / "inputs" / "building-geometry" / "zone.shp"
+    sibling = tmp_path / "weather" / "weather.epw"
+    for path in (zone, sibling, scenario / "notes.txt"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    assert trace_inputlocator._migrate_file_path(old_path, str(scenario)) == expected

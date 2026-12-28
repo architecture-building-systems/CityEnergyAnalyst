@@ -111,7 +111,8 @@ def _migrate_file_path(file_path, scenario):
     if not (ntpath.isabs(file_path) or posixpath.isabs(file_path)):
         return file_path
 
-    parts = file_path.replace("\\", "/").split("/")
+    # Resolve ".." first: older versions wrote files outside the scenario as "<scenario>/../<file>"
+    parts = posixpath.normpath(file_path.replace("\\", "/")).split("/")
     # A file name alone is not enough evidence that the file belongs to the scenario
     for start in range(1, len(parts) - 1):
         tail = [part for part in parts[start:] if part]
