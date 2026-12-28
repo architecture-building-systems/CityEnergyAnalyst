@@ -16,7 +16,7 @@ import geopandas
 import pandas as pd
 from fastapi import APIRouter, HTTPException, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 import cea.config
 import cea.databases
@@ -107,16 +107,29 @@ async def get_keys():
 
 
 class ProvenanceEntryResponse(BaseModel):
-    source: str
-    accessed_at: str
+    # provenance.json can be edited by hand, so incomplete or malformed fields fall back to
+    # their defaults instead of failing the whole response.
+    source: str = ""
+    accessed_at: str = ""
     release: Optional[str] = None
     license: Optional[str] = None
     attribution: str = ""
     url: Optional[str] = None
-    files: list[str]
-    files_hash: str
+    files: list[str] = Field(default_factory=list)
+    files_hash: str = ""
     status: Literal["verified", "stale", "missing"]
     details: Dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("*", mode="wrap")
+    @classmethod
+    def _use_default_if_malformed(cls, value, handler, info):
+        try:
+            return handler(value)
+        except ValidationError:
+            field = cls.model_fields[info.field_name]
+            if field.is_required():
+                raise
+            return field.get_default(call_default_factory=True)
 
 
 class ScenarioProvenanceResponse(BaseModel):

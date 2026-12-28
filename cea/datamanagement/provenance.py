@@ -93,8 +93,9 @@ def read_input_provenance(locator) -> dict[str, Any]:
     entries = data.get("entries")
     if not isinstance(entries, dict):
         return _empty_document()
+    schema_version = data.get("schema_version")
     return {
-        "schema_version": data.get("schema_version", PROVENANCE_SCHEMA_VERSION),
+        "schema_version": schema_version if isinstance(schema_version, int) else PROVENANCE_SCHEMA_VERSION,
         "entries": dict(entries),
     }
 
@@ -160,10 +161,12 @@ def record_input_provenance(
 
 
 def _resolve_within_scenario(scenario_real: str, rel_path: str) -> str | None:
+    """Resolve symlinks in ``rel_path``, returning None if it is invalid or leaves the scenario."""
     if not isinstance(rel_path, str) or not rel_path or os.path.isabs(rel_path):
         return None
-    candidate = os.path.realpath(os.path.join(scenario_real, rel_path))
     try:
+        # realpath raises ValueError for unusable paths, e.g. an embedded NUL
+        candidate = os.path.realpath(os.path.join(scenario_real, rel_path))
         if os.path.commonpath([scenario_real, candidate]) != scenario_real:
             return None
     except ValueError:
@@ -191,7 +194,8 @@ def _verify_entry(scenario_real: str, key: str, entry: dict[str, Any]) -> str:
             return "missing"
         if not stat.S_ISREG(st.st_mode):
             return "missing"
-        abs_files.append(resolved)
+        # Hash under the recorded path, not the symlink target: the path is part of the hash
+        abs_files.append(os.path.join(scenario_real, rel_path))
         stat_sig_items.append((rel_path, st.st_size, st.st_mtime_ns))
 
     cache_key = (scenario_real, key, expected_hash, tuple(sorted(stat_sig_items)))
@@ -200,7 +204,12 @@ def _verify_entry(scenario_real: str, key: str, entry: dict[str, Any]) -> str:
     if cached is not None:
         return cached
 
-    actual_hash = hash_files(abs_files, base_dir=scenario_real)
+    try:
+        actual_hash = hash_files(abs_files, base_dir=scenario_real)
+    except OSError as exc:
+        # Not cached: restoring read access does not change the stat signature
+        logger.warning("Could not read files of provenance entry %s: %s", key, exc)
+        return "missing"
     status = "verified" if actual_hash == expected_hash else "stale"
 
     with _verify_cache_lock:
@@ -209,6 +218,16 @@ def _verify_entry(scenario_real: str, key: str, entry: dict[str, Any]) -> str:
         _VERIFY_CACHE[cache_key] = status
 
     return status
+
+
+def get_verified_entry(locator, key: str) -> dict[str, Any] | None:
+    """Return one provenance entry if it matches the files on disk, without checking other entries."""
+    entry = read_input_provenance(locator)["entries"].get(key)
+    if not isinstance(entry, dict):
+        return None
+    if _verify_entry(os.path.realpath(locator.scenario), key, entry) != "verified":
+        return None
+    return entry
 
 
 def verify_input_provenance(locator) -> dict[str, Any]:

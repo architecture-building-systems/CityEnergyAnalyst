@@ -48,11 +48,15 @@ def fetch_weather_data(weather_file: str, zone_file: str):
     if r.status_code != 200:
         raise ValueError(f"Failed to download weather data from {url}")
 
+    epw_found = False
     with TemporaryDirectory() as tmpdir, ZipFile(BytesIO(r.content)) as z:
         for file_info in z.infolist():
             if file_info.filename.endswith('.epw'):
                 z.extract(file_info, tmpdir)
                 shutil.copyfile(os.path.join(tmpdir, file_info.filename), weather_file)
+                epw_found = True
+    if not epw_found:
+        raise ValueError(f"No EPW file found in the weather data downloaded from {url}")
     print(f"For more information about TMYx weather files, visit {data_source_url}")
     return {"url": url, "data_source_url": data_source_url}
 

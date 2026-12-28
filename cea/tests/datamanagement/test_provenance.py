@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import json
 import os
@@ -27,6 +28,7 @@ import cea.config
 import cea.databases
 import cea.interfaces.dashboard.lib.cache.provider as cache_provider
 from cea.datamanagement import (
+    provenance,
     streets_helper,
     surroundings_helper,
     zone_helper,
@@ -94,6 +96,85 @@ def _write_zone_shp(locator, geom=BUILDING_A, crs="EPSG:4326"):
     gdf = gpd.GeoDataFrame({"name": ["B1000"], "floors_ag": [3], "height_ag": [9.0]}, geometry=[geom], crs=crs)
     gdf.to_file(locator.get_zone_geometry())
     return gdf
+
+
+def _write_weather(locator, content="LOCATION,Zug\n"):
+    os.makedirs(os.path.dirname(locator.get_weather_file()), exist_ok=True)
+    with open(locator.get_weather_file(), "w", encoding="utf-8") as handle:
+        handle.write(content)
+
+
+def _edit_provenance(locator, edit):
+    document = read_input_provenance(locator)
+    edit(document["entries"])
+    with open(locator.get_input_provenance_file(), "w", encoding="utf-8") as handle:
+        json.dump(document, handle)
+
+
+def _make_morph_scenario(tmp_path):
+    config, locator = _make_scenario(tmp_path)
+    config.weather_helper.year = 2050
+    config.weather_helper.climate_pathway = "Moderate"
+    config.weather_helper.percentile = "50"
+    config.weather_helper.variables = ["temperature"]
+    _write_weather(locator)
+    return config, locator
+
+
+def _record_onebuilding_weather(locator):
+    record_input_provenance(
+        locator,
+        "weather",
+        locator.get_weather_file(),
+        source="climate.onebuilding.org",
+        attribution="Climate.OneBuilding.Org",
+        url="https://climate.onebuilding.org/test.zip",
+    )
+
+
+@contextlib.contextmanager
+def _fake_morphing(locator, on_load=lambda: None, on_download=lambda: None):
+    """Stub pyepwmorph, with hooks that run while the EPW is loaded and while climate models are downloaded."""
+    epw = MagicMock()
+    epw.location = {"longitude": 8.51, "latitude": 47.17}
+    epw.detect_baseline_range.return_value = (1990, 2010)
+
+    morph_config = MagicMock()
+    morph_config.epw = epw
+    morph_config.output_directory = os.path.dirname(locator.get_weather_file())
+    morph_config.model_pathways = ["historical", "Middle of the Road"]
+    morph_config.model_variables = ["tas"]
+    morph_config.model_sources = ["MRI-ESM2-0"]
+    morph_config.user_variables = ["temperature"]
+    morph_config.baseline_range = (1990, 2010)
+    morph_config.percentiles = [50]
+
+    morphed = MagicMock()
+    morphed.dataframe = {"year": 2000}
+    counter = {"n": 0}
+
+    def write(path):
+        counter["n"] += 1
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(f"morphed-{counter['n']}")
+
+    morphed.write_to_file.side_effect = write
+
+    def load(*args, **kwargs):
+        on_load()
+        return morph_config
+
+    def download(*args, **kwargs):
+        on_download()
+        return {}
+
+    with (
+        patch.object(epwmorpher.pyepwmorph_io, "Epw", return_value=epw),
+        patch.object(epwmorpher.pyepwmorph_config, "MorphConfig", side_effect=load),
+        patch.object(epwmorpher.pyepwmorph_workflow, "iterate_compile_model_data", side_effect=download),
+        patch.object(epwmorpher.pyepwmorph_workflow, "morph_epw", return_value=morphed),
+    ):
+        yield
 
 
 class TestFingerprintBaseDir:
@@ -211,7 +292,7 @@ class TestProvenanceCore:
                     "source": "user",
                     "accessed_at": "2026-12-27T00:00:00Z",
                     "attribution": "Bad",
-                    "files": ["../../secret.txt"],
+                    "files": ["../secret.txt"],
                     "files_hash": "0" * 64,
                     "details": {},
                 }
@@ -223,6 +304,42 @@ class TestProvenanceCore:
         verified = verify_input_provenance(locator)
         assert verified["entries"]["evil"]["status"] == "missing"
         assert verified["attributions"] == []
+
+    def test_unusable_entry_does_not_block_other_entries(self, tmp_path, monkeypatch):
+        _, locator = _make_scenario(tmp_path)
+        _write_zone_shp(locator)
+        _write_weather(locator)
+        record_input_provenance(locator, "zone", locator.get_zone_geometry(), source="osm")
+        record_input_provenance(locator, "weather", locator.get_weather_file(), source="user")
+        _edit_provenance(locator, lambda entries: entries.update(nul={"files": ["inputs/a\0.epw"], "files_hash": "0"}))
+
+        def unreadable_weather(paths, **kwargs):
+            if any(path.endswith(".epw") for path in paths):
+                raise PermissionError("unreadable")
+            return hash_files(paths, **kwargs)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(provenance, "hash_files", unreadable_weather)
+            entries = verify_input_provenance(locator)["entries"]
+        assert {key: entry["status"] for key, entry in entries.items()} == {
+            "zone": "verified",
+            "weather": "missing",
+            "nul": "missing",
+        }
+        # The read failure must not be cached
+        assert verify_input_provenance(locator)["entries"]["weather"]["status"] == "verified"
+
+    def test_symlink_within_scenario_is_verified(self, tmp_path):
+        _, locator = _make_scenario(tmp_path)
+        shared = os.path.join(locator.get_input_folder(), "shared_weather")
+        os.makedirs(shared)
+        try:
+            os.symlink(shared, os.path.dirname(locator.get_weather_file()), target_is_directory=True)
+        except OSError:
+            pytest.skip("symlinks are not available")
+        _write_weather(locator)
+        record_input_provenance(locator, "weather", locator.get_weather_file(), source="user")
+        assert verify_input_provenance(locator)["entries"]["weather"]["status"] == "verified"
 
 
 class TestHelperProvenance:
@@ -378,6 +495,15 @@ class TestHelperProvenance:
         assert entry["source"] == "climate.onebuilding.org"
         assert entry["url"].startswith("https://climate.onebuilding.org/")
 
+        # A download without an EPW fails and leaves the existing file and record alone
+        empty_buf = io.BytesIO()
+        with ZipFile(empty_buf, "w") as zf:
+            zf.writestr("README.txt", "no weather here")
+        fake_response.content = empty_buf.getvalue()
+        with pytest.raises(ValueError, match="No EPW file found"):
+            weather_helper.main(config)
+        assert verify_input_provenance(locator)["entries"]["weather"] == entry
+
         # Bundled copy overwrites previous online provenance
         bundled_epw = os.path.join(os.path.dirname(cea.databases.__file__), "weather", "Zug-inducity_1990_2010_TMY.epw")
         weather_helper.copy_weather_file(bundled_epw, locator)
@@ -396,56 +522,10 @@ class TestHelperProvenance:
         assert user_entry["details"]["filename"] == "my_station.epw"
 
     def test_epwmorpher_preserves_base_weather_without_nesting(self, tmp_path):
-        config, locator = _make_scenario(tmp_path)
-        config.weather_helper.year = 2050
-        config.weather_helper.climate_pathway = "Moderate"
-        config.weather_helper.percentile = "50"
-        config.weather_helper.variables = ["temperature"]
+        config, locator = _make_morph_scenario(tmp_path)
+        _record_onebuilding_weather(locator)
 
-        weather_path = locator.get_weather_file()
-        os.makedirs(os.path.dirname(weather_path), exist_ok=True)
-        with open(weather_path, "w", encoding="utf-8") as handle:
-            handle.write("LOCATION,Zug\n")
-        record_input_provenance(
-            locator,
-            "weather",
-            weather_path,
-            source="climate.onebuilding.org",
-            attribution="Climate.OneBuilding.Org",
-            url="https://climate.onebuilding.org/test.zip",
-        )
-
-        fake_epw_obj = MagicMock()
-        fake_epw_obj.location = {"longitude": 8.51, "latitude": 47.17}
-        fake_epw_obj.detect_baseline_range.return_value = (1990, 2010)
-
-        fake_morph_config = MagicMock()
-        fake_morph_config.epw = fake_epw_obj
-        fake_morph_config.output_directory = os.path.dirname(weather_path)
-        fake_morph_config.model_pathways = ["historical", "Middle of the Road"]
-        fake_morph_config.model_variables = ["tas"]
-        fake_morph_config.model_sources = ["MRI-ESM2-0"]
-        fake_morph_config.user_variables = ["temperature"]
-        fake_morph_config.baseline_range = (1990, 2010)
-        fake_morph_config.percentiles = [50]
-
-        fake_morphed = MagicMock()
-        fake_morphed.dataframe = {"year": 2000}
-        counter = {"n": 0}
-
-        def fake_write(path):
-            counter["n"] += 1
-            with open(path, "w", encoding="utf-8") as handle:
-                handle.write(f"morphed-{counter['n']}")
-
-        fake_morphed.write_to_file.side_effect = fake_write
-
-        with (
-            patch.object(epwmorpher.pyepwmorph_io, "Epw", return_value=fake_epw_obj),
-            patch.object(epwmorpher.pyepwmorph_config, "MorphConfig", return_value=fake_morph_config),
-            patch.object(epwmorpher.pyepwmorph_workflow, "iterate_compile_model_data", return_value={}),
-            patch.object(epwmorpher.pyepwmorph_workflow, "morph_epw", return_value=fake_morphed),
-        ):
+        with _fake_morphing(locator):
             epwmorpher.morphing_workflow(locator, config)
             first = verify_input_provenance(locator)["entries"]["weather"]
             assert first["status"] == "verified"
@@ -458,6 +538,34 @@ class TestHelperProvenance:
             assert second["status"] == "verified"
             assert second["details"]["base_weather"]["source"] == "climate.onebuilding.org"
             assert "base_weather" not in second["details"]["base_weather"].get("details", {})
+
+    def test_epwmorpher_keeps_unknown_base_weather_unknown(self, tmp_path):
+        config, locator = _make_morph_scenario(tmp_path)
+
+        with _fake_morphing(locator):
+            for _ in range(2):
+                epwmorpher.morphing_workflow(locator, config)
+                entry = verify_input_provenance(locator)["entries"]["weather"]
+                assert entry["source"] == "pyepwmorph"
+                assert "base_weather" not in entry["details"]
+
+    @pytest.mark.parametrize(
+        "replaced_during, expected_source",
+        [("load", None), ("download", "climate.onebuilding.org")],
+    )
+    def test_epwmorpher_base_weather_describes_the_loaded_epw(self, tmp_path, replaced_during, expected_source):
+        config, locator = _make_morph_scenario(tmp_path)
+        _record_onebuilding_weather(locator)
+
+        def replace_weather():
+            _write_weather(locator, "LOCATION,Replacement\n")
+            record_input_provenance(locator, "weather", locator.get_weather_file(), source="user")
+
+        with _fake_morphing(locator, **{f"on_{replaced_during}": replace_weather}):
+            epwmorpher.morphing_workflow(locator, config)
+
+        details = verify_input_provenance(locator)["entries"]["weather"]["details"]
+        assert details.get("base_weather", {}).get("source") == expected_source
 
 
 class TestScenarioCreationAndApi:
@@ -539,6 +647,18 @@ class TestScenarioCreationAndApi:
         body = resp.json()
         assert body["attributions"] == [OSM_ATTRIBUTION]
         assert body["entries"]["zone"]["status"] == "verified"
+
+        # Incomplete and malformed entries are reported as missing without failing the request
+        malformed = {"source": None, "files": [None], "details": "x"}
+        _edit_provenance(locator, lambda entries: entries.update(incomplete={}, malformed=malformed))
+        resp = client.get("/inputs/provenance")
+        assert resp.status_code == 200
+        entries = resp.json()["entries"]
+        assert entries["zone"]["status"] == "verified"
+        for key in ("incomplete", "malformed"):
+            assert entries[key]["status"] == "missing"
+            assert entries[key]["source"] == ""
+            assert entries[key]["files"] == []
 
         # Demo sub-app also exposes /scenarios/{demo_id}/inputs/provenance
         from cea.interfaces.dashboard.api.demo import app as demo_app
