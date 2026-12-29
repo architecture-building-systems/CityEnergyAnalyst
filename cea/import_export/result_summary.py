@@ -9,6 +9,7 @@ import pandas as pd
 import numpy as np
 import cea.config
 import time
+from dataclasses import dataclass, field
 from datetime import datetime, UTC
 from typing import Optional
 import cea.inputlocator
@@ -53,22 +54,248 @@ season_hours = {
         'Autumn': (30 + 31 + 30) * 24   # Sep, Oct, Nov
 }
 
-# Define metrics for plot
-dict_plot_metrics_cea_feature = {
-    'architecture': 'architecture',
-    'lifecycle_emissions': 'lifecycle-emissions',
-    'operational_emissions': 'operational-emissions',
-    'solar_irradiation': 'solar_irradiation',
-    'demand': 'demand',
-    'pv': 'pv',
-    'pvt_ET': 'pvt',
-    'pvt_FP': 'pvt',
-    'sc_ET': 'sc',
-    'sc_FP': 'sc',
-    'dh': 'dh',
-    'dc': 'dc',
-    'heat_rejection': 'heat-rejection',
+# ── Feature descriptor registry ───────────────────────────────────────────────
+
+@dataclass(frozen=True)
+class SummaryFeature:
+    """Metadata and metric contract for one CEA summary feature."""
+
+    name: str
+    plot_key: str
+    metric_columns: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    extra_metric_columns: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    extra_feature_metrics: tuple[str, ...] = ()
+    feature_metrics_order: tuple[str, ...] = ()
+
+    def get_metric_columns(self) -> dict[str, tuple[str, ...]]:
+        return self.metric_columns
+
+    def summary_metrics(self) -> list[str]:
+        return list(self.get_metric_columns().keys())
+
+    def all_feature_metrics(self) -> list[str]:
+        if self.feature_metrics_order:
+            return list(self.feature_metrics_order)
+        return (
+            list(self.extra_metric_columns.keys())
+            + list(self.get_metric_columns().keys())
+            + list(self.extra_feature_metrics)
+        )
+
+    def all_metric_columns(self) -> dict[str, tuple[str, ...]]:
+        return {**self.extra_metric_columns, **self.get_metric_columns()}
+
+
+@dataclass(frozen=True)
+class EmissionFeature(SummaryFeature):
+    """Feature whose metric columns are populated lazily from ``EMISSION_CONTEXT``."""
+
+    colnames_key: str = ""
+
+    def get_metric_columns(self) -> dict[str, tuple[str, ...]]:
+        ctx = get_emission_context()
+        return {f"{name}[kgCO2e]": (f"{name}_kgCO2e",) for name in ctx[self.colnames_key]}
+
+
+# Insertion order matches legacy `map_metrics_and_cea_columns` so reverse
+# `columns_to_metrics` lookups for shared CEA columns (area_PVT_m2, area_SC_m2,
+# thermal_load_kW, pressure_loss_total_kW) keep identical precedence.
+FEATURES: dict[str, SummaryFeature] = {
+    f.name: f
+    for f in (
+        SummaryFeature(
+            name='architecture',
+            plot_key='architecture',
+            metric_columns={
+                'conditioned_floor_area[m2]': ('Af_m2',),
+                'roof_area[m2]': ('Aroof_m2',),
+                'gross_floor_area[m2]': ('GFA_m2',),
+                'occupied_floor_area[m2]': ('Aocc_m2',),
+            },
+        ),
+        SummaryFeature(
+            name='demand',
+            plot_key='demand',
+            extra_metric_columns={
+                'grid_electricity_consumption[kWh]': ('GRID_kWh',),
+            },
+            metric_columns={
+                'enduse_electricity_demand[kWh]': ('E_sys_kWh',),
+                'enduse_cooling_demand[kWh]': ('QC_sys_kWh',),
+                'enduse_space_cooling_demand[kWh]': ('Qcs_sys_kWh',),
+                'enduse_heating_demand[kWh]': ('QH_sys_kWh',),
+                'enduse_space_heating_demand[kWh]': ('Qhs_sys_kWh',),
+                'enduse_dhw_demand[kWh]': ('Qww_sys_kWh',),
+            },
+        ),
+        SummaryFeature(
+            name='solar_irradiation',
+            plot_key='solar_irradiation',
+            metric_columns={
+                'irradiation_roof[kWh]': ('roofs_top_kW',),
+                'irradiation_window_north[kWh]': ('windows_north_kW',),
+                'irradiation_wall_north[kWh]': ('walls_north_kW',),
+                'irradiation_window_south[kWh]': ('windows_south_kW',),
+                'irradiation_wall_south[kWh]': ('walls_south_kW',),
+                'irradiation_window_east[kWh]': ('windows_east_kW',),
+                'irradiation_wall_east[kWh]': ('walls_east_kW',),
+                'irradiation_window_west[kWh]': ('windows_west_kW',),
+                'irradiation_wall_west[kWh]': ('walls_west_kW',),
+            },
+        ),
+        SummaryFeature(
+            name='pv',
+            plot_key='pv',
+            metric_columns={
+                'PV_potential_area_total[m2]': ('area_PV_m2',),
+                'PV_electricity_total[kWh]': ('E_PV_gen_kWh',),
+                'PV_potential_area_roof[m2]': ('PV_roofs_top_m2',),
+                'PV_electricity_roof[kWh]': ('PV_roofs_top_E_kWh',),
+                'PV_potential_area_north[m2]': ('PV_walls_north_m2',),
+                'PV_electricity_north[kWh]': ('PV_walls_north_E_kWh',),
+                'PV_potential_area_south[m2]': ('PV_walls_south_m2',),
+                'PV_electricity_south[kWh]': ('PV_walls_south_E_kWh',),
+                'PV_potential_area_east[m2]': ('PV_walls_east_m2',),
+                'PV_electricity_east[kWh]': ('PV_walls_east_E_kWh',),
+                'PV_potential_area_west[m2]': ('PV_walls_west_m2',),
+                'PV_electricity_west[kWh]': ('PV_walls_west_E_kWh',),
+            },
+            extra_feature_metrics=tuple(PV_ANALYTICS),
+        ),
+        SummaryFeature(
+            name='pvt_ET',
+            plot_key='pvt',
+            metric_columns={
+                'PVT_ET_potential_area_total[m2]': ('area_PVT_m2',),
+                'PVT_ET_electricity_total[kWh]': ('E_PVT_gen_kWh',),
+                'PVT_ET_heat_total[kWh]': ('Q_PVT_gen_kWh',),
+                'PVT_ET_potential_area_roof[m2]': ('PVT_ET_roofs_top_m2',),
+                'PVT_ET_electricity_roof[kWh]': ('PVT_ET_roofs_top_E_kWh',),
+                'PVT_ET_heat_roof[kWh]': ('PVT_ET_roofs_top_Q_kWh',),
+                'PVT_ET_potential_area_north[m2]': ('PVT_ET_walls_north_m2',),
+                'PVT_ET_electricity_north[kWh]': ('PVT_ET_walls_north_E_kWh',),
+                'PVT_ET_heat_north[kWh]': ('PVT_ET_walls_north_Q_kWh',),
+                'PVT_ET_potential_area_south[m2]': ('PVT_ET_walls_south_m2',),
+                'PVT_ET_electricity_south[kWh]': ('PVT_ET_walls_south_E_kWh',),
+                'PVT_ET_heat_south[kWh]': ('PVT_ET_walls_south_Q_kWh',),
+                'PVT_ET_potential_area_east[m2]': ('PVT_ET_walls_east_m2',),
+                'PVT_ET_electricity_east[kWh]': ('PVT_ET_walls_east_E_kWh',),
+                'PVT_ET_heat_east[kWh]': ('PVT_ET_walls_east_Q_kWh',),
+                'PVT_ET_potential_area_west[m2]': ('PVT_ET_walls_west_m2',),
+                'PVT_ET_electricity_west[kWh]': ('PVT_ET_walls_west_E_kWh',),
+                'PVT_ET_heat_west[kWh]': ('PVT_ET_walls_west_Q_kWh',),
+            },
+        ),
+        SummaryFeature(
+            name='pvt_FP',
+            plot_key='pvt',
+            metric_columns={
+                'PVT_FP_potential_area_total[m2]': ('area_PVT_m2',),
+                'PVT_FP_electricity_total[kWh]': ('E_PVT_gen_kWh',),
+                'PVT_FP_heat_total[kWh]': ('Q_PVT_gen_kWh',),
+                'PVT_FP_potential_area_roof[m2]': ('PVT_FP_roofs_top_m2',),
+                'PVT_FP_electricity_roof[kWh]': ('PVT_FP_roofs_top_E_kWh',),
+                'PVT_FP_heat_roof[kWh]': ('PVT_FP_roofs_top_Q_kWh',),
+                'PVT_FP_potential_area_north[m2]': ('PVT_FP_walls_north_m2',),
+                'PVT_FP_electricity_north[kWh]': ('PVT_FP_walls_north_E_kWh',),
+                'PVT_FP_heat_north[kWh]': ('PVT_FP_walls_north_Q_kWh',),
+                'PVT_FP_potential_area_south[m2]': ('PVT_FP_walls_south_m2',),
+                'PVT_FP_electricity_south[kWh]': ('PVT_FP_walls_south_E_kWh',),
+                'PVT_FP_heat_south[kWh]': ('PVT_FP_walls_south_Q_kWh',),
+                'PVT_FP_potential_area_east[m2]': ('PVT_FP_walls_east_m2',),
+                'PVT_FP_electricity_east[kWh]': ('PVT_FP_walls_east_E_kWh',),
+                'PVT_FP_heat_east[kWh]': ('PVT_FP_walls_east_Q_kWh',),
+                'PVT_FP_potential_area_west[m2]': ('PVT_FP_walls_west_m2',),
+                'PVT_FP_electricity_west[kWh]': ('PVT_FP_walls_west_E_kWh',),
+                'PVT_FP_heat_west[kWh]': ('PVT_FP_walls_west_Q_kWh',),
+            },
+        ),
+        SummaryFeature(
+            name='sc_ET',
+            plot_key='sc',
+            metric_columns={
+                'SC_ET_potential_area_total[m2]': ('area_SC_m2',),
+                'SC_ET_heat_total[kWh]': ('Q_SC_gen_kWh',),
+                'SC_ET_potential_area_roof[m2]': ('SC_ET_roofs_top_m2',),
+                'SC_ET_heat_roof[kWh]': ('SC_ET_roofs_top_Q_kWh',),
+                'SC_ET_potential_area_north[m2]': ('SC_ET_walls_north_m2',),
+                'SC_ET_heat_north[kWh]': ('SC_ET_walls_north_Q_kWh',),
+                'SC_ET_potential_area_south[m2]': ('SC_ET_walls_south_m2',),
+                'SC_ET_heat_south[kWh]': ('SC_ET_walls_south_Q_kWh',),
+                'SC_ET_potential_area_east[m2]': ('SC_ET_walls_east_m2',),
+                'SC_ET_heat_east[kWh]': ('SC_ET_walls_east_Q_kWh',),
+                'SC_ET_potential_area_west[m2]': ('SC_ET_walls_west_m2',),
+                'SC_ET_heat_west[kWh]': ('SC_ET_walls_west_Q_kWh',),
+            },
+        ),
+        SummaryFeature(
+            name='sc_FP',
+            plot_key='sc',
+            metric_columns={
+                'SC_FP_potential_area_total[m2]': ('area_SC_m2',),
+                'SC_FP_heat_total[kWh]': ('Q_FP_gen_kWh',),
+                'SC_FP_potential_area_roof[m2]': ('SC_FP_roofs_top_m2',),
+                'SC_FP_heat_roof[kWh]': ('SC_FP_roofs_top_Q_kWh',),
+                'SC_FP_potential_area_north[m2]': ('SC_FP_walls_north_m2',),
+                'SC_FP_heat_north[kWh]': ('SC_FP_walls_north_Q_kWh',),
+                'SC_FP_potential_area_south[m2]': ('SC_FP_walls_south_m2',),
+                'SC_FP_heat_south[kWh]': ('SC_FP_walls_south_Q_kWh',),
+                'SC_FP_potential_area_east[m2]': ('SC_FP_walls_east_m2',),
+                'SC_FP_heat_east[kWh]': ('SC_FP_walls_east_Q_kWh',),
+                'SC_FP_potential_area_west[m2]': ('SC_FP_walls_west_m2',),
+                'SC_FP_heat_west[kWh]': ('SC_FP_walls_west_Q_kWh',),
+            },
+        ),
+        SummaryFeature(
+            name='dh',
+            plot_key='dh',
+            metric_columns={
+                'DH_plant_thermal_load[kWh]': ('thermal_load_kW',),
+                'DH_electricity_consumption_for_pressure_loss[kWh]': ('pressure_loss_total_kW',),
+            },
+            feature_metrics_order=(
+                'DH_plant_thermal_load[kWh]',
+                'DH_plant_power[kW]',
+                'DH_electricity_consumption_for_pressure_loss[kWh]',
+                'DH_plant_pumping_power[kW]',
+            ),
+        ),
+        SummaryFeature(
+            name='dc',
+            plot_key='dc',
+            metric_columns={
+                'DC_plant_thermal_load[kWh]': ('thermal_load_kW',),
+                'DC_electricity_consumption_for_pressure_loss[kWh]': ('pressure_loss_total_kW',),
+            },
+            feature_metrics_order=(
+                'DC_plant_thermal_load[kWh]',
+                'DC_plant_power[kW]',
+                'DC_electricity_consumption_for_pressure_loss[kWh]',
+                'DC_plant_pumping_power[kW]',
+            ),
+        ),
+        EmissionFeature(
+            name='operational_emissions',
+            plot_key='operational-emissions',
+            colnames_key='hourly_colnames',
+        ),
+        EmissionFeature(
+            name='lifecycle_emissions',
+            plot_key='lifecycle-emissions',
+            colnames_key='yearly_colnames',
+        ),
+        SummaryFeature(
+            name='heat_rejection',
+            plot_key='heat-rejection',
+            metric_columns={
+                'heat_rejection[kWh]': ('heat_rejection_kWh',),
+            },
+        ),
+    )
 }
+
+# Define metrics for plot
+dict_plot_metrics_cea_feature = {f.name: f.plot_key for f in FEATURES.values()}
 
 # TODO: Remove this from global state
 EMISSION_CONTEXT = None
@@ -395,137 +622,9 @@ def map_metrics_cea_features(list_metrics_or_features, direction="metrics_to_fea
     Raises:
     - ValueError: If the direction is invalid.
     """
-    emission_context = get_emission_context()
-
     mapping_dict = {
-        "architecture": [
-            "conditioned_floor_area[m2]",
-            "roof_area[m2]",
-            "gross_floor_area[m2]",
-            "occupied_floor_area[m2]",
-        ],
-        "demand": [
-            "grid_electricity_consumption[kWh]",
-            "enduse_electricity_demand[kWh]",
-            "enduse_cooling_demand[kWh]",
-            "enduse_space_cooling_demand[kWh]",
-            "enduse_heating_demand[kWh]",
-            "enduse_space_heating_demand[kWh]",
-            "enduse_dhw_demand[kWh]",
-        ],
-        "lifecycle_emissions": emission_context["list_metrics_lifecycle_emissions"],
-        "operational_emissions": emission_context["list_metrics_operational_emissions"],
-        "heat_rejection": [
-            "heat_rejection[kWh]",
-        ],
-        "solar_irradiation": [
-            "irradiation_roof[kWh]",
-            "irradiation_window_north[kWh]",
-            "irradiation_wall_north[kWh]",
-            "irradiation_window_south[kWh]",
-            "irradiation_wall_south[kWh]",
-            "irradiation_window_east[kWh]",
-            "irradiation_wall_east[kWh]",
-            "irradiation_window_west[kWh]",
-            "irradiation_wall_west[kWh]",
-        ],
-        "pv": [
-            "PV_potential_area_total[m2]",
-            "PV_electricity_total[kWh]",
-            "PV_potential_area_roof[m2]",
-            "PV_electricity_roof[kWh]",
-            "PV_potential_area_north[m2]",
-            "PV_electricity_north[kWh]",
-            "PV_potential_area_south[m2]",
-            "PV_electricity_south[kWh]",
-            "PV_potential_area_east[m2]",
-            "PV_electricity_east[kWh]",
-            "PV_potential_area_west[m2]",
-            "PV_electricity_west[kWh]",
-            "PV_generation_to_load[-]",
-            "PV_self_consumption[-]",
-            "PV_self_sufficiency[-]",
-        ],
-        "pvt_ET": [
-            "PVT_ET_potential_area_total[m2]",
-            "PVT_ET_electricity_total[kWh]",
-            "PVT_ET_heat_total[kWh]",
-            "PVT_ET_potential_area_roof[m2]",
-            "PVT_ET_electricity_roof[kWh]",
-            "PVT_ET_heat_roof[kWh]",
-            "PVT_ET_potential_area_north[m2]",
-            "PVT_ET_electricity_north[kWh]",
-            "PVT_ET_heat_north[kWh]",
-            "PVT_ET_potential_area_south[m2]",
-            "PVT_ET_electricity_south[kWh]",
-            "PVT_ET_heat_south[kWh]",
-            "PVT_ET_potential_area_east[m2]",
-            "PVT_ET_electricity_east[kWh]",
-            "PVT_ET_heat_east[kWh]",
-            "PVT_ET_potential_area_west[m2]",
-            "PVT_ET_electricity_west[kWh]",
-            "PVT_ET_heat_west[kWh]",
-        ],
-        "pvt_FP": [
-            "PVT_FP_potential_area_total[m2]",
-            "PVT_FP_electricity_total[kWh]",
-            "PVT_FP_heat_total[kWh]",
-            "PVT_FP_potential_area_roof[m2]",
-            "PVT_FP_electricity_roof[kWh]",
-            "PVT_FP_heat_roof[kWh]",
-            "PVT_FP_potential_area_north[m2]",
-            "PVT_FP_electricity_north[kWh]",
-            "PVT_FP_heat_north[kWh]",
-            "PVT_FP_potential_area_south[m2]",
-            "PVT_FP_electricity_south[kWh]",
-            "PVT_FP_heat_south[kWh]",
-            "PVT_FP_potential_area_east[m2]",
-            "PVT_FP_electricity_east[kWh]",
-            "PVT_FP_heat_east[kWh]",
-            "PVT_FP_potential_area_west[m2]",
-            "PVT_FP_electricity_west[kWh]",
-            "PVT_FP_heat_west[kWh]",
-        ],
-        "sc_ET": [
-            "SC_ET_potential_area_total[m2]",
-            "SC_ET_heat_total[kWh]",
-            "SC_ET_potential_area_roof[m2]",
-            "SC_ET_heat_roof[kWh]",
-            "SC_ET_potential_area_north[m2]",
-            "SC_ET_heat_north[kWh]",
-            "SC_ET_potential_area_south[m2]",
-            "SC_ET_heat_south[kWh]",
-            "SC_ET_potential_area_east[m2]",
-            "SC_ET_heat_east[kWh]",
-            "SC_ET_potential_area_west[m2]",
-            "SC_ET_heat_west[kWh]",
-        ],
-        "sc_FP": [
-            "SC_FP_potential_area_total[m2]",
-            "SC_FP_heat_total[kWh]",
-            "SC_FP_potential_area_roof[m2]",
-            "SC_FP_heat_roof[kWh]",
-            "SC_FP_potential_area_north[m2]",
-            "SC_FP_heat_north[kWh]",
-            "SC_FP_potential_area_south[m2]",
-            "SC_FP_heat_south[kWh]",
-            "SC_FP_potential_area_east[m2]",
-            "SC_FP_heat_east[kWh]",
-            "SC_FP_potential_area_west[m2]",
-            "SC_FP_heat_west[kWh]",
-        ],
-        "dh": [
-            "DH_plant_thermal_load[kWh]",
-            "DH_plant_power[kW]",
-            "DH_electricity_consumption_for_pressure_loss[kWh]",
-            "DH_plant_pumping_power[kW]",
-        ],
-        "dc": [
-            "DC_plant_thermal_load[kWh]",
-            "DC_plant_power[kW]",
-            "DC_electricity_consumption_for_pressure_loss[kWh]",
-            "DC_plant_pumping_power[kW]",
-        ],
+        name: feature.all_feature_metrics()
+        for name, feature in FEATURES.items()
     }
 
     if direction == "metrics_to_features":
@@ -586,115 +685,10 @@ def map_metrics_and_cea_columns(input_list, direction="metrics_to_columns"):
     Returns:
     - list: A list of mapped values (CEA column names or metrics).
     """
-    emission_context = get_emission_context()
-
-    mapping_dict = {
-        "conditioned_floor_area[m2]": ["Af_m2"],
-        "roof_area[m2]": ["Aroof_m2"],
-        "gross_floor_area[m2]": ["GFA_m2"],
-        "occupied_floor_area[m2]": ["Aocc_m2"],
-        "grid_electricity_consumption[kWh]": ["GRID_kWh"],
-        "enduse_electricity_demand[kWh]": ["E_sys_kWh"],
-        "enduse_cooling_demand[kWh]": ["QC_sys_kWh"],
-        "enduse_space_cooling_demand[kWh]": ["Qcs_sys_kWh"],
-        "enduse_heating_demand[kWh]": ["QH_sys_kWh"],
-        "enduse_space_heating_demand[kWh]": ["Qhs_sys_kWh"],
-        "enduse_dhw_demand[kWh]": ["Qww_sys_kWh"],
-        "irradiation_roof[kWh]": ["roofs_top_kW"],
-        "irradiation_window_north[kWh]": ["windows_north_kW"],
-        "irradiation_wall_north[kWh]": ["walls_north_kW"],
-        "irradiation_window_south[kWh]": ["windows_south_kW"],
-        "irradiation_wall_south[kWh]": ["walls_south_kW"],
-        "irradiation_window_east[kWh]": ["windows_east_kW"],
-        "irradiation_wall_east[kWh]": ["walls_east_kW"],
-        "irradiation_window_west[kWh]": ["windows_west_kW"],
-        "irradiation_wall_west[kWh]": ["walls_west_kW"],
-        "PV_potential_area_total[m2]": ["area_PV_m2"],
-        "PV_electricity_total[kWh]": ["E_PV_gen_kWh"],
-        "PV_potential_area_roof[m2]": ["PV_roofs_top_m2"],
-        "PV_electricity_roof[kWh]": ["PV_roofs_top_E_kWh"],
-        "PV_potential_area_north[m2]": ["PV_walls_north_m2"],
-        "PV_electricity_north[kWh]": ["PV_walls_north_E_kWh"],
-        "PV_potential_area_south[m2]": ["PV_walls_south_m2"],
-        "PV_electricity_south[kWh]": ["PV_walls_south_E_kWh"],
-        "PV_potential_area_east[m2]": ["PV_walls_east_m2"],
-        "PV_electricity_east[kWh]": ["PV_walls_east_E_kWh"],
-        "PV_potential_area_west[m2]": ["PV_walls_west_m2"],
-        "PV_electricity_west[kWh]": ["PV_walls_west_E_kWh"],
-        "PVT_ET_potential_area_total[m2]": ["area_PVT_m2"],
-        "PVT_ET_electricity_total[kWh]": ["E_PVT_gen_kWh"],
-        "PVT_ET_heat_total[kWh]": ["Q_PVT_gen_kWh"],
-        "PVT_ET_potential_area_roof[m2]": ["PVT_ET_roofs_top_m2"],
-        "PVT_ET_electricity_roof[kWh]": ["PVT_ET_roofs_top_E_kWh"],
-        "PVT_ET_heat_roof[kWh]": ["PVT_ET_roofs_top_Q_kWh"],
-        "PVT_ET_potential_area_north[m2]": ["PVT_ET_walls_north_m2"],
-        "PVT_ET_electricity_north[kWh]": ["PVT_ET_walls_north_E_kWh"],
-        "PVT_ET_heat_north[kWh]": ["PVT_ET_walls_north_Q_kWh"],
-        "PVT_ET_potential_area_south[m2]": ["PVT_ET_walls_south_m2"],
-        "PVT_ET_electricity_south[kWh]": ["PVT_ET_walls_south_E_kWh"],
-        "PVT_ET_heat_south[kWh]": ["PVT_ET_walls_south_Q_kWh"],
-        "PVT_ET_potential_area_east[m2]": ["PVT_ET_walls_east_m2"],
-        "PVT_ET_electricity_east[kWh]": ["PVT_ET_walls_east_E_kWh"],
-        "PVT_ET_heat_east[kWh]": ["PVT_ET_walls_east_Q_kWh"],
-        "PVT_ET_potential_area_west[m2]": ["PVT_ET_walls_west_m2"],
-        "PVT_ET_electricity_west[kWh]": ["PVT_ET_walls_west_E_kWh"],
-        "PVT_ET_heat_west[kWh]": ["PVT_ET_walls_west_Q_kWh"],
-        "PVT_FP_potential_area_total[m2]": ["area_PVT_m2"],
-        "PVT_FP_electricity_total[kWh]": ["E_PVT_gen_kWh"],
-        "PVT_FP_heat_total[kWh]": ["Q_PVT_gen_kWh"],
-        "PVT_FP_potential_area_roof[m2]": ["PVT_FP_roofs_top_m2"],
-        "PVT_FP_electricity_roof[kWh]": ["PVT_FP_roofs_top_E_kWh"],
-        "PVT_FP_heat_roof[kWh]": ["PVT_FP_roofs_top_Q_kWh"],
-        "PVT_FP_potential_area_north[m2]": ["PVT_FP_walls_north_m2"],
-        "PVT_FP_electricity_north[kWh]": ["PVT_FP_walls_north_E_kWh"],
-        "PVT_FP_heat_north[kWh]": ["PVT_FP_walls_north_Q_kWh"],
-        "PVT_FP_potential_area_south[m2]": ["PVT_FP_walls_south_m2"],
-        "PVT_FP_electricity_south[kWh]": ["PVT_FP_walls_south_E_kWh"],
-        "PVT_FP_heat_south[kWh]": ["PVT_FP_walls_south_Q_kWh"],
-        "PVT_FP_potential_area_east[m2]": ["PVT_FP_walls_east_m2"],
-        "PVT_FP_electricity_east[kWh]": ["PVT_FP_walls_east_E_kWh"],
-        "PVT_FP_heat_east[kWh]": ["PVT_FP_walls_east_Q_kWh"],
-        "PVT_FP_potential_area_west[m2]": ["PVT_FP_walls_west_m2"],
-        "PVT_FP_electricity_west[kWh]": ["PVT_FP_walls_west_E_kWh"],
-        "PVT_FP_heat_west[kWh]": ["PVT_FP_walls_west_Q_kWh"],
-        "SC_ET_potential_area_total[m2]": ["area_SC_m2"],
-        "SC_ET_heat_total[kWh]": ["Q_SC_gen_kWh"],
-        "SC_ET_potential_area_roof[m2]": ["SC_ET_roofs_top_m2"],
-        "SC_ET_heat_roof[kWh]": ["SC_ET_roofs_top_Q_kWh"],
-        "SC_ET_potential_area_north[m2]": ["SC_ET_walls_north_m2"],
-        "SC_ET_heat_north[kWh]": ["SC_ET_walls_north_Q_kWh"],
-        "SC_ET_potential_area_south[m2]": ["SC_ET_walls_south_m2"],
-        "SC_ET_heat_south[kWh]": ["SC_ET_walls_south_Q_kWh"],
-        "SC_ET_potential_area_east[m2]": ["SC_ET_walls_east_m2"],
-        "SC_ET_heat_east[kWh]": ["SC_ET_walls_east_Q_kWh"],
-        "SC_ET_potential_area_west[m2]": ["SC_ET_walls_west_m2"],
-        "SC_ET_heat_west[kWh]": ["SC_ET_walls_west_Q_kWh"],
-        "SC_FP_potential_area_total[m2]": ["area_SC_m2"],
-        "SC_FP_heat_total[kWh]": ["Q_FP_gen_kWh"],
-        "SC_FP_potential_area_roof[m2]": ["SC_FP_roofs_top_m2"],
-        "SC_FP_heat_roof[kWh]": ["SC_FP_roofs_top_Q_kWh"],
-        "SC_FP_potential_area_north[m2]": ["SC_FP_walls_north_m2"],
-        "SC_FP_heat_north[kWh]": ["SC_FP_walls_north_Q_kWh"],
-        "SC_FP_potential_area_south[m2]": ["SC_FP_walls_south_m2"],
-        "SC_FP_heat_south[kWh]": ["SC_FP_walls_south_Q_kWh"],
-        "SC_FP_potential_area_east[m2]": ["SC_FP_walls_east_m2"],
-        "SC_FP_heat_east[kWh]": ["SC_FP_walls_east_Q_kWh"],
-        "SC_FP_potential_area_west[m2]": ["SC_FP_walls_west_m2"],
-        "SC_FP_heat_west[kWh]": ["SC_FP_walls_west_Q_kWh"],
-        "DH_plant_thermal_load[kWh]": ["thermal_load_kW"],
-        "DH_electricity_consumption_for_pressure_loss[kWh]": ["pressure_loss_total_kW"],
-        "DC_plant_thermal_load[kWh]": ["thermal_load_kW"],
-        "DC_electricity_consumption_for_pressure_loss[kWh]": ["pressure_loss_total_kW"],
-    } | {
-        name+"[kgCO2e]": [name+"_kgCO2e"]
-        for name in emission_context["hourly_colnames"]
-    } | {
-        name+"[kgCO2e]": [name+"_kgCO2e"]
-        for name in emission_context["yearly_colnames"]
-    } | {
-        "heat_rejection[kWh]": ["heat_rejection_kWh"]
-        for name in emission_context["yearly_colnames"]
-    }
+    mapping_dict: dict[str, list[str]] = {}
+    for feature in FEATURES.values():
+        for metric, cea_cols in feature.all_metric_columns().items():
+            mapping_dict[metric] = list(cea_cols)
 
     # Reverse the mapping if direction is "columns_to_metrics"
     if direction == "columns_to_metrics":
@@ -2277,20 +2271,20 @@ def calc_ubem_analytics_normalised(locator, hour_start, hour_end, cea_feature, s
 # ----------------------------------------------------------------------------------------------------------------------
 # Prepare the lists of metrics
 
-list_metrics_building_energy_demand = ['enduse_electricity_demand[kWh]','enduse_cooling_demand[kWh]','enduse_space_cooling_demand[kWh]','enduse_heating_demand[kWh]','enduse_space_heating_demand[kWh]','enduse_dhw_demand[kWh]']
-list_metrics_solar_irradiation = ['irradiation_roof[kWh]', 'irradiation_window_north[kWh]', 'irradiation_wall_north[kWh]', 'irradiation_window_south[kWh]', 'irradiation_wall_south[kWh]', 'irradiation_window_east[kWh]', 'irradiation_wall_east[kWh]', 'irradiation_window_west[kWh]', 'irradiation_wall_west[kWh]']
-list_metrics_photovoltaic_panels = ['PV_potential_area_total[m2]', 'PV_electricity_total[kWh]', 'PV_potential_area_roof[m2]', 'PV_electricity_roof[kWh]', 'PV_potential_area_north[m2]', 'PV_electricity_north[kWh]', 'PV_potential_area_south[m2]', 'PV_electricity_south[kWh]', 'PV_potential_area_east[m2]', 'PV_electricity_east[kWh]', 'PV_potential_area_west[m2]', 'PV_electricity_west[kWh]']
-list_metrics_photovoltaic_thermal_panels_et = ['PVT_ET_potential_area_total[m2]', 'PVT_ET_electricity_total[kWh]', 'PVT_ET_heat_total[kWh]', 'PVT_ET_potential_area_roof[m2]', 'PVT_ET_electricity_roof[kWh]', 'PVT_ET_heat_roof[kWh]', 'PVT_ET_potential_area_north[m2]', 'PVT_ET_electricity_north[kWh]', 'PVT_ET_heat_north[kWh]', 'PVT_ET_potential_area_south[m2]', 'PVT_ET_electricity_south[kWh]', 'PVT_ET_heat_south[kWh]', 'PVT_ET_potential_area_east[m2]', 'PVT_ET_electricity_east[kWh]', 'PVT_ET_heat_east[kWh]', 'PVT_ET_potential_area_west[m2]', 'PVT_ET_electricity_west[kWh]', 'PVT_ET_heat_west[kWh]']
-list_metrics_photovoltaic_thermal_panels_fp = ['PVT_FP_potential_area_total[m2]', 'PVT_FP_electricity_total[kWh]', 'PVT_FP_heat_total[kWh]', 'PVT_FP_potential_area_roof[m2]', 'PVT_FP_electricity_roof[kWh]', 'PVT_FP_heat_roof[kWh]', 'PVT_FP_potential_area_north[m2]', 'PVT_FP_electricity_north[kWh]', 'PVT_FP_heat_north[kWh]', 'PVT_FP_potential_area_south[m2]', 'PVT_FP_electricity_south[kWh]', 'PVT_FP_heat_south[kWh]', 'PVT_FP_potential_area_east[m2]', 'PVT_FP_electricity_east[kWh]', 'PVT_FP_heat_east[kWh]', 'PVT_FP_potential_area_west[m2]', 'PVT_FP_electricity_west[kWh]', 'PVT_FP_heat_west[kWh]']
-list_metrics_solar_collectors_et = ['SC_ET_potential_area_total[m2]', 'SC_ET_heat_total[kWh]', 'SC_ET_potential_area_roof[m2]', 'SC_ET_heat_roof[kWh]', 'SC_ET_potential_area_north[m2]', 'SC_ET_heat_north[kWh]', 'SC_ET_potential_area_south[m2]', 'SC_ET_heat_south[kWh]', 'SC_ET_potential_area_east[m2]', 'SC_ET_heat_east[kWh]', 'SC_ET_potential_area_west[m2]', 'SC_ET_heat_west[kWh]']
-list_metrics_solar_collectors_fp = ['SC_FP_potential_area_total[m2]','SC_FP_heat_total[kWh]','SC_FP_potential_area_roof[m2]','SC_FP_heat_roof[kWh]','SC_FP_potential_area_north[m2]','SC_FP_heat_north[kWh]','SC_FP_potential_area_south[m2]','SC_FP_heat_south[kWh]','SC_FP_potential_area_east[m2]','SC_FP_heat_east[kWh]','SC_FP_potential_area_west[m2]','SC_FP_heat_west[kWh]']
-list_metrics_district_heating = ['DH_plant_thermal_load[kWh]','DH_electricity_consumption_for_pressure_loss[kWh]']
-list_metrics_district_cooling = ['DC_plant_thermal_load[kWh]','DC_electricity_consumption_for_pressure_loss[kWh]']
+list_metrics_building_energy_demand = FEATURES['demand'].summary_metrics()
+list_metrics_solar_irradiation = FEATURES['solar_irradiation'].summary_metrics()
+list_metrics_photovoltaic_panels = FEATURES['pv'].summary_metrics()
+list_metrics_photovoltaic_thermal_panels_et = FEATURES['pvt_ET'].summary_metrics()
+list_metrics_photovoltaic_thermal_panels_fp = FEATURES['pvt_FP'].summary_metrics()
+list_metrics_solar_collectors_et = FEATURES['sc_ET'].summary_metrics()
+list_metrics_solar_collectors_fp = FEATURES['sc_FP'].summary_metrics()
+list_metrics_district_heating = FEATURES['dh'].summary_metrics()
+list_metrics_district_cooling = FEATURES['dc'].summary_metrics()
 
-list_metrics_architecture = ['conditioned_floor_area[m2]','roof_area[m2]','gross_floor_area[m2]','occupied_floor_area[m2]']
+list_metrics_architecture = FEATURES['architecture'].summary_metrics()
 list_metrics_lifecycle_emissions = []  # populated via get_emission_context()["list_metrics_lifecycle_emissions"]
 list_metrics_operational_emissions = []  # populated via get_emission_context()["list_metrics_operational_emissions"]
-list_metrics_heat_rejection = ['heat_rejection[kWh]']
+list_metrics_heat_rejection = FEATURES['heat_rejection'].summary_metrics()
 
 # Solar potential families, in summary order.
 list_list_metrics_solar_potentials = [
