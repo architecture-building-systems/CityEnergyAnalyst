@@ -1401,6 +1401,7 @@ def create_hourly_timeseries_aggregation(
     - DH_kWh: total district heating delivered to buildings
     - DC_kWh: total district cooling delivered to buildings
     - SOLAR_kWh: total solar thermal generation
+    - SOLAR_DHW_kWh: net solar thermal energy delivered to DHW across buildings (from Qww_sys_SOLAR_kWh)
     - PV_kWh: total solar electrical generation
     - TOTAL_kWh: final energy entering the district. Each network type (DH / DC) is counted once:
       at the plant (its fuel and electricity) when every plant of that type has results, else at
@@ -1427,6 +1428,7 @@ def create_hourly_timeseries_aggregation(
     # Every carrier the schema declares, zero-filled (see `_DECLARED_CARRIER_CODES`)
     for carrier in sorted(_DECLARED_CARRIER_CODES):
         aggregated[f'{carrier}_kWh'] = 0.0
+    aggregated['SOLAR_DHW_kWh'] = 0.0
 
     # Final energy consumed, hour by hour (on-site generation excluded)
     consumption_kWh = pd.Series(0.0, index=aggregated.index)
@@ -1443,6 +1445,8 @@ def create_hourly_timeseries_aggregation(
         for col in demand_columns:
             if col in df.columns:
                 aggregated[col] += df[col].fillna(0)
+        if 'Qww_sys_SOLAR_kWh' in df.columns:
+            aggregated['SOLAR_DHW_kWh'] += df['Qww_sys_SOLAR_kWh'].fillna(0)
 
         # Sum carrier columns by carrier type (not by service)
         for col in df.columns:
