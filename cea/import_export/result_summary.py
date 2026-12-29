@@ -1157,7 +1157,9 @@ def slice_hourly_results_for_custom_time_period(hour_start, hour_end, df):
     return sliced_df
 
 
-def _is_area_column(col: str) -> bool:
+def _is_area_column(col: str, *, suffix_only: bool = False) -> bool:
+    if suffix_only:
+        return col.endswith('_m2') or col.endswith('[m2]')
     return '_m2' in col or '[m2]' in col
 
 
@@ -1203,9 +1205,9 @@ def aggregate_solar_data_properly_temporal(df, groupby_cols=None):
         grouped = df.groupby(groupby_cols, observed=True)
         
         # Separate area columns from energy columns
-        area_cols = [col for col in df.columns if _is_area_column(col)]
+        area_cols = [col for col in df.columns if _is_area_column(col, suffix_only=True)]
         energy_cols = [col for col in df.select_dtypes(include=[int, float]).columns
-                      if not _is_area_column(col) and col not in ([groupby_cols] if isinstance(groupby_cols, str) else groupby_cols if isinstance(groupby_cols, list) else [])]
+                      if not _is_area_column(col, suffix_only=True) and col not in ([groupby_cols] if isinstance(groupby_cols, str) else groupby_cols if isinstance(groupby_cols, list) else [])]
         
         result = pd.DataFrame()
         
@@ -1231,8 +1233,8 @@ def aggregate_solar_data_properly_temporal(df, groupby_cols=None):
         return result
     else:
         # Simple aggregation without grouping (annual aggregation)
-        area_cols = [col for col in df.columns if _is_area_column(col)]
-        energy_cols = [col for col in df.select_dtypes(include=[int, float]).columns if not _is_area_column(col)]
+        area_cols = [col for col in df.columns if _is_area_column(col, suffix_only=True)]
+        energy_cols = [col for col in df.select_dtypes(include=[int, float]).columns if not _is_area_column(col, suffix_only=True)]
         
         result = pd.Series(dtype=float)
         

@@ -17,7 +17,6 @@ from pathlib import Path
 
 import geopandas as gpd
 import pandas as pd
-import pytest
 from shapely.geometry import box
 
 import cea.config
@@ -108,6 +107,7 @@ def _build_synthetic_scenario(root: Path) -> InputLocator:
         pd.DataFrame({
             "code": ["GRID", "NATURALGAS"],
             "feedstock_file": ["GRID", "NATURALGAS"],
+            "type": ["electric", "combustible"],
         }),
     )
     for carrier in ("GRID", "NATURALGAS"):
@@ -398,6 +398,9 @@ def _collect_csvs(folder: str) -> dict[str, str]:
 def _capture_snapshot(root: Path) -> dict:
     locator = _build_synthetic_scenario(root)
     config = _make_config(locator)
+    # get_db4_components_feedstocks_all preserves unsorted os.listdir() order, which varies by OS.
+    orig_feedstocks_all = locator.get_db4_components_feedstocks_all
+    locator.get_db4_components_feedstocks_all = lambda: dict(sorted(orig_feedstocks_all().items()))
     rs.get_emission_context(locator)
 
     # Non-plot summaries for both acronym modes (distinct folders to avoid same-second collision).
