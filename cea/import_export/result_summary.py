@@ -85,9 +85,98 @@ class SummaryFeature:
     def all_metric_columns(self) -> dict[str, tuple[str, ...]]:
         return {**self.extra_metric_columns, **self.get_metric_columns()}
 
+    def entity_names(self, locator: cea.inputlocator.InputLocator, list_buildings: list, network_name: str = '') -> list[str]:
+        return list_buildings
+
+    def result_paths(self, locator: cea.inputlocator.InputLocator, list_buildings: list, network_name: str = '') -> tuple[list, list[str]]:
+        return [], []
+
+    def available(self, locator: cea.inputlocator.InputLocator, list_buildings: list, network_name: str = '') -> bool:
+        return bool(self.result_paths(locator, list_buildings, network_name=network_name)[0])
+
 
 @dataclass(frozen=True)
-class EmissionFeature(SummaryFeature):
+class ArchitectureFeature(SummaryFeature):
+    """Non-time-series building geometry and floor area metrics."""
+
+
+@dataclass(frozen=True)
+class BuildingFeature(SummaryFeature):
+    """Feature backed by one result file per building via an ``InputLocator`` method."""
+
+    locator_method: str = ""
+
+    def result_paths(self, locator: cea.inputlocator.InputLocator, list_buildings: list, network_name: str = '') -> tuple[list, list[str]]:
+        method = getattr(locator, self.locator_method)
+        return [method(building) for building in list_buildings], [self.name]
+
+
+@dataclass(frozen=True)
+class SolarPotentialFeature(SummaryFeature):
+    """Solar potential family (PV, PVT, SC) filtered to panel types with results on disk."""
+
+    solar_kind: str = ""
+    sc_panel_type: str = ""
+
+    def result_paths(self, locator: cea.inputlocator.InputLocator, list_buildings: list, network_name: str = '') -> tuple[list, list[str]]:
+        list_paths: list = []
+        list_appendix: list[str] = []
+        if self.solar_kind in ('pv', 'pvt'):
+            database_pv = pd.read_csv(
+                locator.get_db4_components_conversion_conversion_technology_csv('PHOTOVOLTAIC_PANELS')
+            )
+            list_panel_type = database_pv['code'].dropna().unique().tolist()
+            if self.solar_kind == 'pv':
+                for panel_type in list_panel_type:
+                    pv_paths = [locator.PV_results(building, panel_type) for building in list_buildings]
+                    if _any_exists(pv_paths):
+                        list_paths.append(pv_paths)
+                        list_appendix.append(f"{self.name}_{panel_type}")
+            else:
+                for panel_type, sc_type in itertools.product(list_panel_type, [self.sc_panel_type]):
+                    pv_paths = [locator.PVT_results(building, panel_type, sc_type) for building in list_buildings]
+                    if _any_exists(pv_paths):
+                        list_paths.append(pv_paths)
+                        list_appendix.append(f"{self.name}_{panel_type}")
+        elif self.solar_kind == 'sc':
+            sc_paths = [locator.SC_results(building, self.sc_panel_type) for building in list_buildings]
+            if _any_exists(sc_paths):
+                list_paths.append(sc_paths)
+                list_appendix.append(self.name)
+        return list_paths, list_appendix
+
+
+@dataclass(frozen=True)
+class NetworkFeature(SummaryFeature):
+    """District thermal network feature (DH or DC) with thermal load and pumping files."""
+
+    network_type: str = ""
+
+    def result_paths(self, locator: cea.inputlocator.InputLocator, list_buildings: list, network_name: str = '') -> tuple[list, list[str]]:
+        path_thermal = locator.get_thermal_network_plant_heat_requirement_file(self.network_type, network_name)
+        path_pump = locator.get_network_energy_pumping_requirements_file(self.network_type, network_name)
+        appendix = f"{self.name}_{network_name}" if network_name else self.name
+        return [path_thermal, path_pump], [appendix]
+
+    def available(self, locator: cea.inputlocator.InputLocator, list_buildings: list, network_name: str = '') -> bool:
+        return os.path.exists(locator.get_thermal_network_plant_heat_requirement_file(self.network_type, network_name))
+
+
+@dataclass(frozen=True)
+class HeatRejectionFeature(SummaryFeature):
+    """Heat rejection includes both buildings and plants listed in ``heat_rejection_buildings.csv``."""
+
+    def entity_names(self, locator: cea.inputlocator.InputLocator, list_buildings: list, network_name: str = '') -> list[str]:
+        heat_buildings_df = pd.read_csv(locator.get_heat_rejection_buildings(network_name=network_name))
+        return heat_buildings_df['name'].tolist()
+
+    def result_paths(self, locator: cea.inputlocator.InputLocator, list_buildings: list, network_name: str = '') -> tuple[list, list[str]]:
+        names = self.entity_names(locator, list_buildings, network_name=network_name)
+        return [locator.get_heat_rejection_hourly_building(name, network_name=network_name) for name in names], [self.name]
+
+
+@dataclass(frozen=True)
+class EmissionFeature(BuildingFeature):
     """Feature whose metric columns are populated lazily from ``EMISSION_CONTEXT``."""
 
     colnames_key: str = ""
@@ -103,7 +192,7 @@ class EmissionFeature(SummaryFeature):
 FEATURES: dict[str, SummaryFeature] = {
     f.name: f
     for f in (
-        SummaryFeature(
+        ArchitectureFeature(
             name='architecture',
             plot_key='architecture',
             metric_columns={
@@ -113,9 +202,10 @@ FEATURES: dict[str, SummaryFeature] = {
                 'occupied_floor_area[m2]': ('Aocc_m2',),
             },
         ),
-        SummaryFeature(
+        BuildingFeature(
             name='demand',
             plot_key='demand',
+            locator_method='get_demand_results_file',
             extra_metric_columns={
                 'grid_electricity_consumption[kWh]': ('GRID_kWh',),
             },
@@ -128,9 +218,10 @@ FEATURES: dict[str, SummaryFeature] = {
                 'enduse_dhw_demand[kWh]': ('Qww_sys_kWh',),
             },
         ),
-        SummaryFeature(
+        BuildingFeature(
             name='solar_irradiation',
             plot_key='solar_irradiation',
+            locator_method='get_radiation_building',
             metric_columns={
                 'irradiation_roof[kWh]': ('roofs_top_kW',),
                 'irradiation_window_north[kWh]': ('windows_north_kW',),
@@ -143,9 +234,10 @@ FEATURES: dict[str, SummaryFeature] = {
                 'irradiation_wall_west[kWh]': ('walls_west_kW',),
             },
         ),
-        SummaryFeature(
+        SolarPotentialFeature(
             name='pv',
             plot_key='pv',
+            solar_kind='pv',
             metric_columns={
                 'PV_potential_area_total[m2]': ('area_PV_m2',),
                 'PV_electricity_total[kWh]': ('E_PV_gen_kWh',),
@@ -162,9 +254,11 @@ FEATURES: dict[str, SummaryFeature] = {
             },
             extra_feature_metrics=tuple(PV_ANALYTICS),
         ),
-        SummaryFeature(
+        SolarPotentialFeature(
             name='pvt_ET',
             plot_key='pvt',
+            solar_kind='pvt',
+            sc_panel_type='ET',
             metric_columns={
                 'PVT_ET_potential_area_total[m2]': ('area_PVT_m2',),
                 'PVT_ET_electricity_total[kWh]': ('E_PVT_gen_kWh',),
@@ -186,9 +280,11 @@ FEATURES: dict[str, SummaryFeature] = {
                 'PVT_ET_heat_west[kWh]': ('PVT_ET_walls_west_Q_kWh',),
             },
         ),
-        SummaryFeature(
+        SolarPotentialFeature(
             name='pvt_FP',
             plot_key='pvt',
+            solar_kind='pvt',
+            sc_panel_type='FP',
             metric_columns={
                 'PVT_FP_potential_area_total[m2]': ('area_PVT_m2',),
                 'PVT_FP_electricity_total[kWh]': ('E_PVT_gen_kWh',),
@@ -210,9 +306,11 @@ FEATURES: dict[str, SummaryFeature] = {
                 'PVT_FP_heat_west[kWh]': ('PVT_FP_walls_west_Q_kWh',),
             },
         ),
-        SummaryFeature(
+        SolarPotentialFeature(
             name='sc_ET',
             plot_key='sc',
+            solar_kind='sc',
+            sc_panel_type='ET',
             metric_columns={
                 'SC_ET_potential_area_total[m2]': ('area_SC_m2',),
                 'SC_ET_heat_total[kWh]': ('Q_SC_gen_kWh',),
@@ -228,9 +326,11 @@ FEATURES: dict[str, SummaryFeature] = {
                 'SC_ET_heat_west[kWh]': ('SC_ET_walls_west_Q_kWh',),
             },
         ),
-        SummaryFeature(
+        SolarPotentialFeature(
             name='sc_FP',
             plot_key='sc',
+            solar_kind='sc',
+            sc_panel_type='FP',
             metric_columns={
                 'SC_FP_potential_area_total[m2]': ('area_SC_m2',),
                 'SC_FP_heat_total[kWh]': ('Q_FP_gen_kWh',),
@@ -246,9 +346,10 @@ FEATURES: dict[str, SummaryFeature] = {
                 'SC_FP_heat_west[kWh]': ('SC_FP_walls_west_Q_kWh',),
             },
         ),
-        SummaryFeature(
+        NetworkFeature(
             name='dh',
             plot_key='dh',
+            network_type='DH',
             metric_columns={
                 'DH_plant_thermal_load[kWh]': ('thermal_load_kW',),
                 'DH_electricity_consumption_for_pressure_loss[kWh]': ('pressure_loss_total_kW',),
@@ -260,9 +361,10 @@ FEATURES: dict[str, SummaryFeature] = {
                 'DH_plant_pumping_power[kW]',
             ),
         ),
-        SummaryFeature(
+        NetworkFeature(
             name='dc',
             plot_key='dc',
+            network_type='DC',
             metric_columns={
                 'DC_plant_thermal_load[kWh]': ('thermal_load_kW',),
                 'DC_electricity_consumption_for_pressure_loss[kWh]': ('pressure_loss_total_kW',),
@@ -277,14 +379,16 @@ FEATURES: dict[str, SummaryFeature] = {
         EmissionFeature(
             name='operational_emissions',
             plot_key='operational-emissions',
+            locator_method='get_lca_operational_hourly_building',
             colnames_key='hourly_colnames',
         ),
         EmissionFeature(
             name='lifecycle_emissions',
             plot_key='lifecycle-emissions',
+            locator_method='get_lca_timeline_building',
             colnames_key='yearly_colnames',
         ),
-        SummaryFeature(
+        HeatRejectionFeature(
             name='heat_rejection',
             plot_key='heat-rejection',
             metric_columns={
@@ -508,102 +612,10 @@ def _any_exists(paths) -> bool:
 def get_results_path(locator: cea.inputlocator.InputLocator, cea_feature: str, list_buildings: list, network_name: str = '')-> tuple[list[str], list[str]]:
     """Result files for `cea_feature`, and their appendix labels. Solar potential families list
     only the panel / collector types with a result file for at least one building."""
-
-    list_paths = []
-    list_appendix = []
-
-    if cea_feature == 'demand':
-        for building in list_buildings:
-            path = locator.get_demand_results_file(building)
-            list_paths.append(path)
-        list_appendix.append(cea_feature)
-
-    if cea_feature == 'lifecycle_emissions':
-        for building in list_buildings:
-            path = locator.get_lca_timeline_building(building)
-            list_paths.append(path)
-        list_appendix.append(cea_feature)
-
-    if cea_feature == 'operational_emissions':
-        for building in list_buildings:
-            path = locator.get_lca_operational_hourly_building(building)
-            list_paths.append(path)
-        list_appendix.append(cea_feature)
-
-    if cea_feature == 'heat_rejection':
-        # Heat rejection includes both buildings and plants
-        # Read from heat_rejection_buildings.csv to get all entities
-        heat_buildings_df = pd.read_csv(locator.get_heat_rejection_buildings(network_name=network_name))
-        entity_names = heat_buildings_df['name'].tolist()
-        for entity_name in entity_names:
-            path = locator.get_heat_rejection_hourly_building(entity_name, network_name=network_name)
-            list_paths.append(path)
-        list_appendix.append(cea_feature)
-
-    if cea_feature == 'solar_irradiation':
-        for building in list_buildings:
-            path = locator.get_radiation_building(building)
-            list_paths.append(path)
-        list_appendix.append(cea_feature)
-
-    if cea_feature == 'pv':
-        database_pv = pd.read_csv(locator.get_db4_components_conversion_conversion_technology_csv('PHOTOVOLTAIC_PANELS'))
-        list_panel_type = database_pv['code'].dropna().unique().tolist()
-        for panel_type in list_panel_type:
-            pv_paths = [locator.PV_results(building, panel_type) for building in list_buildings]
-            if _any_exists(pv_paths):
-                list_paths.append(pv_paths)
-                list_appendix.append(f"{cea_feature}_{panel_type}")
-
-    if cea_feature == 'pvt_ET':
-        database_pv = pd.read_csv(locator.get_db4_components_conversion_conversion_technology_csv('PHOTOVOLTAIC_PANELS'))
-        list_panel_type = database_pv['code'].dropna().unique().tolist()
-        for panel_type, sc_panel_type in itertools.product(list_panel_type, ['ET']):
-            pv_paths = [locator.PVT_results(building, panel_type, sc_panel_type) for building in list_buildings]
-            if _any_exists(pv_paths):
-                list_paths.append(pv_paths)
-                list_appendix.append(f"{cea_feature}_{panel_type}")
-
-    if cea_feature == 'pvt_FP':
-        database_pv = pd.read_csv(locator.get_db4_components_conversion_conversion_technology_csv('PHOTOVOLTAIC_PANELS'))
-        list_panel_type = database_pv['code'].dropna().unique().tolist()
-        for panel_type, sc_panel_type in itertools.product(list_panel_type, ['FP']):
-            pv_paths = [locator.PVT_results(building, panel_type, sc_panel_type) for building in list_buildings]
-            if _any_exists(pv_paths):
-                list_paths.append(pv_paths)
-                list_appendix.append(f"{cea_feature}_{panel_type}")
-
-    if cea_feature == 'sc_ET':
-        sc_paths = [locator.SC_results(building, 'ET') for building in list_buildings]
-        if _any_exists(sc_paths):
-            list_paths.append(sc_paths)
-            list_appendix.append(f"{cea_feature}")
-
-    if cea_feature == 'sc_FP':
-        sc_paths = [locator.SC_results(building, 'FP') for building in list_buildings]
-        if _any_exists(sc_paths):
-            list_paths.append(sc_paths)
-            list_appendix.append(f"{cea_feature}")
-
-    if cea_feature == 'dh':
-        path_thermal = locator.get_thermal_network_plant_heat_requirement_file('DH', network_name)
-        path_pump = locator.get_network_energy_pumping_requirements_file('DH', network_name)
-        list_paths.append(path_thermal)
-        list_paths.append(path_pump)
-        # Include network name in appendix if provided
-        appendix = f"{cea_feature}_{network_name}" if network_name else cea_feature
-        list_appendix.append(appendix)
-
-    if cea_feature == 'dc':
-        path_thermal = locator.get_thermal_network_plant_heat_requirement_file('DC', network_name)
-        path_pump = locator.get_network_energy_pumping_requirements_file('DC', network_name)
-        list_paths.append(path_thermal)
-        list_paths.append(path_pump)
-        # Include network name in appendix if provided
-        appendix = f"{cea_feature}_{network_name}" if network_name else cea_feature
-        list_appendix.append(appendix)
-
-    return list_paths, list_appendix
+    feature = FEATURES.get(cea_feature)
+    if feature is None:
+        return [], []
+    return feature.result_paths(locator, list_buildings, network_name=network_name)
 
 
 def map_metrics_cea_features(list_metrics_or_features, direction="metrics_to_features"):
