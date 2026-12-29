@@ -177,6 +177,9 @@ def _plant_supplied_carrier_cols(
                 )
                 if abs(expected - total_MWh) <= tol:
                     return {f"{nt}_MWh" for nt in subset}
+        # No match: e.g. what-ifs whose total counts both the buildings' DH/DC and the plants' fuel.
+        # Hide nothing, so the carrier rows still add up to that total.
+        return set()
 
     return {f"{nt}_MWh" for nt in candidate_types}
 

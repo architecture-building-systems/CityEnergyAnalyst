@@ -329,6 +329,32 @@ def test_reports_keeps_dh_when_network_is_partly_computed_csv_only(tmp_path):
     assert kpis["DH_MWh"] == pytest.approx(10.0)
 
 
+def test_reports_keeps_dh_when_legacy_total_counts_building_dh_and_plant_fuel(tmp_path):
+    from cea.interfaces.dashboard.api.reports import _final_energy_summary
+
+    locator = InputLocator(str(tmp_path))
+    summary = locator.get_final_energy_buildings_file("w1")
+    os.makedirs(os.path.dirname(summary))
+    pd.DataFrame({
+        "name": ["B1000", "P1"],
+        "type": ["building", "plant"],
+        "case_description": ["District", "DH plant"],
+        "DH_MWh": [30.0, 0.0],
+        "GRID_MWh": [6.0, 3.0],
+        "NATURALGAS_MWh": [0.0, 36.0],
+        "TOTAL_MWh": [36.0, 39.0],
+    }).to_csv(summary, index=False)
+    # Older what-ifs: building grid 6 + building DH 30 + plant 39 = 75 MWh
+    pd.DataFrame({"date": DATES, "TOTAL_kWh": [75000.0 / HOURS] * HOURS}).to_csv(
+        locator.get_final_energy_file("w1"), index=False)
+
+    kpis = {k["key"]: k["value"] for k in _final_energy_summary(locator, "w1")["kpis"]}
+
+    assert kpis["DH_MWh"] == pytest.approx(30.0)
+    carrier_sum = sum(v for k, v in kpis.items() if k != "TOTAL_MWh")
+    assert carrier_sum == pytest.approx(kpis["TOTAL_MWh"])
+
+
 def test_reports_uses_plant_supplied_types_from_configuration(tmp_path):
     from cea.interfaces.dashboard.api.reports import _final_energy_summary
 
