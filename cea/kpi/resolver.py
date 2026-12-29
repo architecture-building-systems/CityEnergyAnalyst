@@ -34,7 +34,7 @@ from cea.inputlocator import InputLocator
 from cea.kpi.calculators import columns_referenced, evaluate
 from cea.kpi.exceptions import KPIDefinitionError, KPINotAvailable
 from cea.kpi.option_generators import run_generator
-from cea.kpi.registry import KPI_ALIASES, load_registry
+from cea.kpi.registry import get_kpi
 
 __author__ = "Zhongming Shi"
 __copyright__ = "Copyright 2026, UUEN PTE. LTD."
@@ -78,11 +78,8 @@ def compute_kpi(
     through to the yml. Pass ``None`` (the default) to use only the
     yml's defaults.
     """
-    kpi_id = KPI_ALIASES.get(kpi_id, kpi_id)
-    registry = load_registry()
-    if kpi_id not in registry:
-        raise KPIDefinitionError(f"unknown KPI id '{kpi_id}'")
-    kpi = registry[kpi_id]
+    kpi = get_kpi(kpi_id)
+    kpi_id = kpi.id
 
     locator = InputLocator(scenario)
     file_path = _resolve_source_path(kpi, locator, locator_args_override)

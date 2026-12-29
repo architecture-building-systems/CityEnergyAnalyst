@@ -218,8 +218,169 @@ def test_reports_total_counts_plant_supplied_heat_once(tmp_path):
     kpis = {k["key"]: k["value"] for k in _final_energy_summary(locator, "w1")["kpis"]}
 
     assert kpis["TOTAL_MWh"] == pytest.approx(45.0)  # the district file, not 36 + 39 = 75
-    assert (kpis["DH_MWh"], kpis["NATURALGAS_MWh"], kpis["GRID_MWh"]) == (30.0, 36.0, 9.0)
+    assert "DH_MWh" not in kpis
+    assert (kpis["NATURALGAS_MWh"], kpis["GRID_MWh"]) == (36.0, 9.0)
+    assert kpis["NATURALGAS_MWh"] + kpis["GRID_MWh"] == pytest.approx(kpis["TOTAL_MWh"])
     assert "Qhs_sys_MWh" not in kpis and "COAL_MWh" not in kpis
+
+
+def test_reports_hides_both_plant_supplied_dh_and_dc(tmp_path):
+    from cea.interfaces.dashboard.api.reports import _final_energy_summary
+
+    locator = InputLocator(str(tmp_path))
+    summary = locator.get_final_energy_buildings_file("w1")
+    os.makedirs(os.path.dirname(summary))
+    pd.DataFrame({
+        "name": ["B1000", "P_DH", "P_DC"],
+        "type": ["building", "plant", "plant"],
+        "case_description": ["District", "DH plant", "DC plant"],
+        "DH_MWh": [30.0, 0.0, 0.0],
+        "DC_MWh": [20.0, 0.0, 0.0],
+        "GRID_MWh": [5.0, 2.0, 8.0],
+        "NATURALGAS_MWh": [0.0, 35.0, 0.0],
+        "TOTAL_MWh": [55.0, 37.0, 8.0],
+    }).to_csv(summary, index=False)
+    # District total = building grid 5 + DH plant (35+2) + DC plant (8) = 50 MWh
+    pd.DataFrame({"date": DATES, "TOTAL_kWh": [50000.0 / HOURS] * HOURS}).to_csv(
+        locator.get_final_energy_file("w1"), index=False)
+
+    kpis = {k["key"]: k["value"] for k in _final_energy_summary(locator, "w1")["kpis"]}
+
+    assert "DH_MWh" not in kpis and "DC_MWh" not in kpis
+    assert kpis["TOTAL_MWh"] == pytest.approx(50.0)
+    carrier_sum = sum(v for k, v in kpis.items() if k != "TOTAL_MWh")
+    assert carrier_sum == pytest.approx(kpis["TOTAL_MWh"])
+
+
+def test_reports_hides_dh_plant_only_and_keeps_unsupplied_dc(tmp_path):
+    from cea.interfaces.dashboard.api.reports import _final_energy_summary
+
+    locator = InputLocator(str(tmp_path))
+    summary = locator.get_final_energy_buildings_file("w1")
+    os.makedirs(os.path.dirname(summary))
+    pd.DataFrame({
+        "name": ["B1000", "P_DH"],
+        "type": ["building", "plant"],
+        "case_description": ["District", "DH plant"],
+        "DH_MWh": [30.0, 0.0],
+        "DC_MWh": [10.0, 0.0],
+        "GRID_MWh": [5.0, 2.0],
+        "NATURALGAS_MWh": [0.0, 35.0],
+        "TOTAL_MWh": [45.0, 37.0],
+    }).to_csv(summary, index=False)
+    pd.DataFrame({"date": DATES, "TOTAL_kWh": [52000.0 / HOURS] * HOURS}).to_csv(
+        locator.get_final_energy_file("w1"), index=False)
+
+    kpis = {k["key"]: k["value"] for k in _final_energy_summary(locator, "w1")["kpis"]}
+
+    assert "DH_MWh" not in kpis
+    assert kpis["DC_MWh"] == pytest.approx(10.0)
+    carrier_sum = sum(v for k, v in kpis.items() if k != "TOTAL_MWh")
+    assert carrier_sum == pytest.approx(kpis["TOTAL_MWh"])
+
+
+def test_reports_keeps_dh_without_plant_rows(tmp_path):
+    from cea.interfaces.dashboard.api.reports import _final_energy_summary
+
+    locator = InputLocator(str(tmp_path))
+    summary = locator.get_final_energy_buildings_file("w1")
+    os.makedirs(os.path.dirname(summary))
+    pd.DataFrame({
+        "name": ["B1000"],
+        "type": ["building"],
+        "case_description": ["District"],
+        "DH_MWh": [30.0],
+        "GRID_MWh": [5.0],
+        "TOTAL_MWh": [35.0],
+    }).to_csv(summary, index=False)
+    pd.DataFrame({"date": DATES, "TOTAL_kWh": [35000.0 / HOURS] * HOURS}).to_csv(
+        locator.get_final_energy_file("w1"), index=False)
+
+    kpis = {k["key"]: k["value"] for k in _final_energy_summary(locator, "w1")["kpis"]}
+
+    assert kpis["DH_MWh"] == pytest.approx(30.0)
+    assert kpis["GRID_MWh"] == pytest.approx(5.0)
+    assert kpis["DH_MWh"] + kpis["GRID_MWh"] == pytest.approx(kpis["TOTAL_MWh"])
+
+
+def test_reports_keeps_dh_when_network_is_partly_computed_csv_only(tmp_path):
+    from cea.interfaces.dashboard.api.reports import _final_energy_summary
+
+    locator = InputLocator(str(tmp_path))
+    summary = locator.get_final_energy_buildings_file("w1")
+    os.makedirs(os.path.dirname(summary))
+    # One surviving DH plant (fuel 12 MWh) whose network failed partially; TOTAL_kWh still counts
+    # building grid (2) + building DH (10) = 12 MWh and leaves plant fuel out.
+    pd.DataFrame({
+        "name": ["B1000", "P1"],
+        "type": ["building", "plant"],
+        "case_description": ["District", "DH plant"],
+        "DH_MWh": [10.0, 0.0],
+        "GRID_MWh": [2.0, 0.0],
+        "NATURALGAS_MWh": [0.0, 12.0],
+        "TOTAL_MWh": [12.0, 12.0],
+    }).to_csv(summary, index=False)
+    pd.DataFrame({"date": DATES, "TOTAL_kWh": [12000.0 / HOURS] * HOURS}).to_csv(
+        locator.get_final_energy_file("w1"), index=False)
+
+    kpis = {k["key"]: k["value"] for k in _final_energy_summary(locator, "w1")["kpis"]}
+
+    assert kpis["TOTAL_MWh"] == pytest.approx(12.0)
+    assert kpis["DH_MWh"] == pytest.approx(10.0)
+
+
+def test_reports_keeps_dh_when_legacy_total_counts_building_dh_and_plant_fuel(tmp_path):
+    from cea.interfaces.dashboard.api.reports import _final_energy_summary
+
+    locator = InputLocator(str(tmp_path))
+    summary = locator.get_final_energy_buildings_file("w1")
+    os.makedirs(os.path.dirname(summary))
+    pd.DataFrame({
+        "name": ["B1000", "P1"],
+        "type": ["building", "plant"],
+        "case_description": ["District", "DH plant"],
+        "DH_MWh": [30.0, 0.0],
+        "GRID_MWh": [6.0, 3.0],
+        "NATURALGAS_MWh": [0.0, 36.0],
+        "TOTAL_MWh": [36.0, 39.0],
+    }).to_csv(summary, index=False)
+    # Older what-ifs: building grid 6 + building DH 30 + plant 39 = 75 MWh
+    pd.DataFrame({"date": DATES, "TOTAL_kWh": [75000.0 / HOURS] * HOURS}).to_csv(
+        locator.get_final_energy_file("w1"), index=False)
+
+    kpis = {k["key"]: k["value"] for k in _final_energy_summary(locator, "w1")["kpis"]}
+
+    assert kpis["DH_MWh"] == pytest.approx(30.0)
+    carrier_sum = sum(v for k, v in kpis.items() if k != "TOTAL_MWh")
+    assert carrier_sum == pytest.approx(kpis["TOTAL_MWh"])
+
+
+def test_reports_uses_plant_supplied_types_from_configuration(tmp_path):
+    from cea.interfaces.dashboard.api.reports import _final_energy_summary
+
+    locator = InputLocator(str(tmp_path))
+    summary = locator.get_final_energy_buildings_file("w1")
+    os.makedirs(os.path.dirname(summary))
+    pd.DataFrame({
+        "name": ["B1000", "P1"],
+        "type": ["building", "plant"],
+        "case_description": ["District", "DH plant"],
+        "DH_MWh": [10.0, 0.0],
+        "GRID_MWh": [2.0, 0.0],
+        "NATURALGAS_MWh": [0.0, 10.0],
+        "TOTAL_MWh": [12.0, 10.0],
+    }).to_csv(summary, index=False)
+    pd.DataFrame({"date": DATES, "TOTAL_kWh": [12000.0 / HOURS] * HOURS}).to_csv(
+        locator.get_final_energy_file("w1"), index=False)
+
+    # Even when plant total equals building DH, configuration.yml is the source of truth.
+    locator.write_analysis_configuration("w1", {"metadata": {"plant_supplied_types": []}})
+    kpis_partial = {k["key"]: k["value"] for k in _final_energy_summary(locator, "w1")["kpis"]}
+    assert kpis_partial["DH_MWh"] == pytest.approx(10.0)
+
+    locator.write_analysis_configuration("w1", {"metadata": {"plant_supplied_types": ["DH"]}})
+    kpis_complete = {k["key"]: k["value"] for k in _final_energy_summary(locator, "w1")["kpis"]}
+    assert "DH_MWh" not in kpis_complete
 
 
 # ── Solar DHW fraction ──────────────────────────────────────────────────────

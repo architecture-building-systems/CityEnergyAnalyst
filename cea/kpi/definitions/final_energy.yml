@@ -206,9 +206,9 @@ kpis:
 
   # ── PV analytics ─────────────────────────────────────────────────
   # Read the district hourly file `final_energy.csv` (PV_kWh against
-  # GRID_kWh, plants included) and compute with the Summary &
-  # Analytics code (`cea/analysis/final_energy/pv_analytics.py`), so
-  # each card equals the summary's annual district value.
+  # GRID_kWh, plants included), matching the formulas in
+  # `cea/analysis/final_energy/pv_analytics.py` so each card equals
+  # the summary's annual district value.
 
   - id: final_energy.pv_generation_to_load_pct
     label: PV Generation-to-Load
@@ -235,8 +235,16 @@ kpis:
           default: ""
           description: Which what-if folder to read final-energy outputs from.
       formula:
-        kind: pv_analytics
-        metric: generation_to_load
+        kind: share_of
+        zero_whole_reason: no grid electricity in this what-if
+        part:
+          kind: aggregate
+          op: sum
+          of: { kind: column, name: PV_kWh }
+        whole:
+          kind: aggregate
+          op: sum
+          of: { kind: column, name: GRID_kWh }
 
   - id: final_energy.pv_self_consumption_pct
     label: PV Self-Consumption
@@ -262,8 +270,18 @@ kpis:
           default: ""
           description: Which what-if folder to read final-energy outputs from.
       formula:
-        kind: pv_analytics
-        metric: self_consumption
+        kind: share_of
+        zero_whole_reason: no PV generation in this what-if
+        part:
+          kind: aggregate
+          op: sum
+          of:
+            kind: min_columns
+            columns: [PV_kWh, GRID_kWh]
+        whole:
+          kind: aggregate
+          op: sum
+          of: { kind: column, name: PV_kWh }
 
   - id: final_energy.pv_self_sufficiency_pct
     label: PV Self-Sufficiency
@@ -290,5 +308,15 @@ kpis:
           default: ""
           description: Which what-if folder to read final-energy outputs from.
       formula:
-        kind: pv_analytics
-        metric: self_sufficiency
+        kind: share_of
+        zero_whole_reason: no grid electricity in this what-if
+        part:
+          kind: aggregate
+          op: sum
+          of:
+            kind: min_columns
+            columns: [PV_kWh, GRID_kWh]
+        whole:
+          kind: aggregate
+          op: sum
+          of: { kind: column, name: GRID_kWh }
