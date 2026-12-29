@@ -66,6 +66,10 @@ class SummaryFeature:
     extra_metric_columns: dict[str, tuple[str, ...]] = field(default_factory=dict)
     extra_feature_metrics: tuple[str, ...] = ()
     feature_metrics_order: tuple[str, ...] = ()
+    config_flag: Optional[str] = None
+    plot_selector: Optional[str] = None
+    has_date: bool = True
+    supports_building_plot: bool = True
 
     def get_metric_columns(self) -> dict[str, tuple[str, ...]]:
         return self.metric_columns
@@ -263,6 +267,8 @@ FEATURES: dict[str, SummaryFeature] = {
             name='demand',
             plot_key='demand',
             locator_method='get_demand_results_file',
+            config_flag='building_energy_demand',
+            plot_selector='demand',
             extra_metric_columns={
                 'grid_electricity_consumption[kWh]': ('GRID_kWh',),
             },
@@ -279,6 +285,8 @@ FEATURES: dict[str, SummaryFeature] = {
             name='solar_irradiation',
             plot_key='solar_irradiation',
             locator_method='get_radiation_building',
+            config_flag='solar_irradiation',
+            plot_selector='solar_irradiation',
             metric_columns={
                 'irradiation_roof[kWh]': ('roofs_top_kW',),
                 'irradiation_window_north[kWh]': ('windows_north_kW',),
@@ -295,6 +303,8 @@ FEATURES: dict[str, SummaryFeature] = {
             name='pv',
             plot_key='pv',
             solar_kind='pv',
+            config_flag='solar_energy_potentials',
+            plot_selector='pv',
             metric_columns={
                 'PV_potential_area_total[m2]': ('area_PV_m2',),
                 'PV_electricity_total[kWh]': ('E_PV_gen_kWh',),
@@ -316,6 +326,8 @@ FEATURES: dict[str, SummaryFeature] = {
             plot_key='pvt',
             solar_kind='pvt',
             sc_panel_type='ET',
+            config_flag='solar_energy_potentials',
+            plot_selector='pvt',
             metric_columns={
                 'PVT_ET_potential_area_total[m2]': ('area_PVT_m2',),
                 'PVT_ET_electricity_total[kWh]': ('E_PVT_gen_kWh',),
@@ -342,6 +354,8 @@ FEATURES: dict[str, SummaryFeature] = {
             plot_key='pvt',
             solar_kind='pvt',
             sc_panel_type='FP',
+            config_flag='solar_energy_potentials',
+            plot_selector='pvt',
             metric_columns={
                 'PVT_FP_potential_area_total[m2]': ('area_PVT_m2',),
                 'PVT_FP_electricity_total[kWh]': ('E_PVT_gen_kWh',),
@@ -368,6 +382,8 @@ FEATURES: dict[str, SummaryFeature] = {
             plot_key='sc',
             solar_kind='sc',
             sc_panel_type='ET',
+            config_flag='solar_energy_potentials',
+            plot_selector='sc',
             metric_columns={
                 'SC_ET_potential_area_total[m2]': ('area_SC_m2',),
                 'SC_ET_heat_total[kWh]': ('Q_SC_gen_kWh',),
@@ -388,6 +404,8 @@ FEATURES: dict[str, SummaryFeature] = {
             plot_key='sc',
             solar_kind='sc',
             sc_panel_type='FP',
+            config_flag='solar_energy_potentials',
+            plot_selector='sc',
             metric_columns={
                 'SC_FP_potential_area_total[m2]': ('area_SC_m2',),
                 'SC_FP_heat_total[kWh]': ('Q_FP_gen_kWh',),
@@ -407,6 +425,8 @@ FEATURES: dict[str, SummaryFeature] = {
             name='dh',
             plot_key='dh',
             network_type='DH',
+            plot_selector='dh',
+            supports_building_plot=False,
             metric_columns={
                 'DH_plant_thermal_load[kWh]': ('thermal_load_kW',),
                 'DH_electricity_consumption_for_pressure_loss[kWh]': ('pressure_loss_total_kW',),
@@ -422,6 +442,8 @@ FEATURES: dict[str, SummaryFeature] = {
             name='dc',
             plot_key='dc',
             network_type='DC',
+            plot_selector='dc',
+            supports_building_plot=False,
             metric_columns={
                 'DC_plant_thermal_load[kWh]': ('thermal_load_kW',),
                 'DC_electricity_consumption_for_pressure_loss[kWh]': ('pressure_loss_total_kW',),
@@ -438,16 +460,20 @@ FEATURES: dict[str, SummaryFeature] = {
             plot_key='operational-emissions',
             locator_method='get_lca_operational_hourly_building',
             colnames_key='hourly_colnames',
+            plot_selector='operational_emissions',
         ),
         LifecycleEmissionsFeature(
             name='lifecycle_emissions',
             plot_key='lifecycle-emissions',
             locator_method='get_lca_timeline_building',
             colnames_key='yearly_colnames',
+            plot_selector='lifecycle_emissions',
+            has_date=False,
         ),
         HeatRejectionFeature(
             name='heat_rejection',
             plot_key='heat-rejection',
+            plot_selector='heat_rejection',
             metric_columns={
                 'heat_rejection[kWh]': ('heat_rejection_kWh',),
             },
@@ -2300,21 +2326,27 @@ list_list_metrics_solar_potentials = [
 
 def _get_solar_potential_metric_lists(locator, list_buildings):
     """The solar potential families (PV, PVT, SC) with a result file for at least one building."""
-    return [list_metrics for list_metrics in list_list_metrics_solar_potentials
-            if get_results_path(locator, map_metrics_cea_features(list_metrics), list_buildings)[0]]
+    return [
+        f.summary_metrics()
+        for f in FEATURES.values()
+        if isinstance(f, SolarPotentialFeature) and f.available(locator, list_buildings)
+    ]
+
+
+def _select_config_metric_lists(config, locator, list_buildings):
+    """Metric lists enabled by ``config.result_summary`` flags (solar families filtered to existing results)."""
+    selected = []
+    for f in FEATURES.values():
+        if not f.config_flag or not getattr(config.result_summary, f.config_flag, False):
+            continue
+        if isinstance(f, SolarPotentialFeature) and not f.available(locator, list_buildings):
+            continue
+        selected.append(f.summary_metrics())
+    return selected
 
 
 def get_list_list_metrics_with_date(config, locator, list_buildings):
-    list_list_metrics_with_date = []
-    if config.result_summary.building_energy_demand:
-        list_list_metrics_with_date.append(list_metrics_building_energy_demand)
-    if config.result_summary.solar_irradiation:
-        list_list_metrics_with_date.append(list_metrics_solar_irradiation)
-    if config.result_summary.solar_energy_potentials:
-        list_list_metrics_with_date.extend(_get_solar_potential_metric_lists(locator, list_buildings))
-
-    # Network metrics are handled separately per network in process_building_summary
-    return list_list_metrics_with_date
+    return _select_config_metric_lists(config, locator, list_buildings)
 
 
 def get_network_metric_lists(config):
@@ -2323,92 +2355,45 @@ def get_network_metric_lists(config):
     if not network_names:
         return []
     locator = cea.inputlocator.InputLocator(scenario=config.scenario)
-    result = []
-    for net_name in network_names:
-        dh_path = locator.get_thermal_network_plant_heat_requirement_file('DH', net_name)
-        if os.path.exists(dh_path):
-            result.append((net_name, list_metrics_district_heating))
-        dc_path = locator.get_thermal_network_plant_heat_requirement_file('DC', net_name)
-        if os.path.exists(dc_path):
-            result.append((net_name, list_metrics_district_cooling))
-    return result
+    network_features = [f for f in FEATURES.values() if isinstance(f, NetworkFeature)]
+    return [
+        (net_name, f.summary_metrics())
+        for net_name in network_names
+        for f in network_features
+        if f.available(locator, [], network_name=net_name)
+    ]
 
 
 def get_list_list_metrics_with_date_plot(list_cea_feature_to_plot):
-    emission_context = get_emission_context()
-    list_list_metrics_with_date = []
-    if 'demand' in list_cea_feature_to_plot:
-        list_list_metrics_with_date.append(list_metrics_building_energy_demand)
-    if 'solar_irradiation' in list_cea_feature_to_plot:
-        list_list_metrics_with_date.append(list_metrics_solar_irradiation)
-    if 'pv' in list_cea_feature_to_plot:
-        list_list_metrics_with_date.append(list_metrics_photovoltaic_panels)
-    if 'pvt' in list_cea_feature_to_plot:
-        list_list_metrics_with_date.append(list_metrics_photovoltaic_thermal_panels_et)
-        list_list_metrics_with_date.append(list_metrics_photovoltaic_thermal_panels_fp)
-    if 'sc' in list_cea_feature_to_plot:
-        list_list_metrics_with_date.append(list_metrics_solar_collectors_et)
-        list_list_metrics_with_date.append(list_metrics_solar_collectors_fp)
-    if 'dh' in list_cea_feature_to_plot:
-        list_list_metrics_with_date.append(list_metrics_district_heating)
-    if 'dc' in list_cea_feature_to_plot:
-        list_list_metrics_with_date.append(list_metrics_district_cooling)
-    if 'operational_emissions' in list_cea_feature_to_plot:
-        list_list_metrics_with_date.append(emission_context["list_metrics_operational_emissions"])
-    if 'heat_rejection' in list_cea_feature_to_plot:
-        list_list_metrics_with_date.append(list_metrics_heat_rejection)
-    return list_list_metrics_with_date
+    return [
+        f.summary_metrics()
+        for f in FEATURES.values()
+        if f.has_date and f.plot_selector is not None and f.plot_selector in list_cea_feature_to_plot
+    ]
 
 
 def get_list_list_metrics_without_date(config):
-    list_list_metrics_without_date = []
-    return list_list_metrics_without_date
+    return []
 
 
 def get_list_list_metrics_without_date_plot(list_cea_feature_to_plot):
-    emission_context = get_emission_context()
-    list_list_metrics_without_date = []
-    if 'lifecycle_emissions' in list_cea_feature_to_plot:
-        list_list_metrics_without_date.append(emission_context["list_metrics_lifecycle_emissions"])
-
-    return list_list_metrics_without_date
+    return [
+        f.summary_metrics()
+        for f in FEATURES.values()
+        if not f.has_date and f.plot_selector is not None and f.plot_selector in list_cea_feature_to_plot
+    ]
 
 
 def get_list_list_metrics_building(config, locator, list_buildings):
-    list_list_metrics_building = []
-    if config.result_summary.building_energy_demand:
-        list_list_metrics_building.append(list_metrics_building_energy_demand)
-    if config.result_summary.solar_irradiation:
-        list_list_metrics_building.append(list_metrics_solar_irradiation)
-    if config.result_summary.solar_energy_potentials:
-        list_list_metrics_building.extend(_get_solar_potential_metric_lists(locator, list_buildings))
-
-    return list_list_metrics_building
+    return _select_config_metric_lists(config, locator, list_buildings)
 
 
 def get_list_list_metrics_building_plot(list_cea_feature_to_plot):
-    emission_context = get_emission_context()
-    list_list_metrics_building = []
-    if 'demand' in list_cea_feature_to_plot:
-        list_list_metrics_building.append(list_metrics_building_energy_demand)
-    if 'solar_irradiation' in list_cea_feature_to_plot:
-        list_list_metrics_building.append(list_metrics_solar_irradiation)
-    if 'pv' in list_cea_feature_to_plot:
-        list_list_metrics_building.append(list_metrics_photovoltaic_panels)
-    if 'pvt' in list_cea_feature_to_plot:
-        list_list_metrics_building.append(list_metrics_photovoltaic_thermal_panels_et)
-        list_list_metrics_building.append(list_metrics_photovoltaic_thermal_panels_fp)
-    if 'sc' in list_cea_feature_to_plot:
-        list_list_metrics_building.append(list_metrics_solar_collectors_et)
-        list_list_metrics_building.append(list_metrics_solar_collectors_fp)
-    if 'operational_emissions' in list_cea_feature_to_plot:
-        list_list_metrics_building.append(emission_context["list_metrics_operational_emissions"])
-    if 'lifecycle_emissions' in list_cea_feature_to_plot:
-        list_list_metrics_building.append(emission_context["list_metrics_lifecycle_emissions"])
-    if 'heat_rejection' in list_cea_feature_to_plot:
-        list_list_metrics_building.append(list_metrics_heat_rejection)
-
-    return list_list_metrics_building
+    return [
+        f.summary_metrics()
+        for f in FEATURES.values()
+        if f.supports_building_plot and f.plot_selector is not None and f.plot_selector in list_cea_feature_to_plot
+    ]
 
 
 def copy_costs_to_summary(locator, summary_folder, list_buildings, network_name=None):
