@@ -65,7 +65,6 @@ dict_plot_metrics_cea_feature = {
     'pvt_FP': 'pvt',
     'sc_ET': 'sc',
     'sc_FP': 'sc',
-    'other_renewables': 'other-renewables',
     'dh': 'dh',
     'dc': 'dc',
     'heat_rejection': 'heat-rejection',
@@ -359,15 +358,6 @@ def get_results_path(locator: cea.inputlocator.InputLocator, cea_feature: str, l
             list_paths.append(sc_paths)
             list_appendix.append(f"{cea_feature}")
 
-    if cea_feature == 'other_renewables':
-        path_geothermal = locator.get_geothermal_potential()
-        path_sewage_heat = locator.get_sewage_heat_potential()
-        path_water_body = locator.get_water_body_potential()
-        list_paths.append(path_geothermal)
-        list_paths.append(path_sewage_heat)
-        list_paths.append(path_water_body)
-        list_appendix.append(cea_feature)
-
     if cea_feature == 'dh':
         path_thermal = locator.get_thermal_network_plant_heat_requirement_file('DH', network_name)
         path_pump = locator.get_network_energy_pumping_requirements_file('DH', network_name)
@@ -523,12 +513,6 @@ def map_metrics_cea_features(list_metrics_or_features, direction="metrics_to_fea
             "SC_FP_heat_east[kWh]",
             "SC_FP_potential_area_west[m2]",
             "SC_FP_heat_west[kWh]",
-        ],
-        "other_renewables": [
-            "geothermal_heat_potential[kWh]",
-            "area_for_ground_source_heat_pump[m2]",
-            "sewage_heat_potential[kWh]",
-            "water_body_heat_potential[kWh]",
         ],
         "dh": [
             "DH_plant_thermal_load[kWh]",
@@ -697,10 +681,6 @@ def map_metrics_and_cea_columns(input_list, direction="metrics_to_columns"):
         "SC_FP_heat_east[kWh]": ["SC_FP_walls_east_Q_kWh"],
         "SC_FP_potential_area_west[m2]": ["SC_FP_walls_west_m2"],
         "SC_FP_heat_west[kWh]": ["SC_FP_walls_west_Q_kWh"],
-        "geothermal_heat_potential[kWh]": ["QGHP_kW"],
-        "area_for_ground_source_heat_pump[m2]": ["Area_avail_m2"],
-        "sewage_heat_potential[kWh]": ["Qsw_kW"],
-        "water_body_heat_potential[kWh]": ["QLake_kW"],
         "DH_plant_thermal_load[kWh]": ["thermal_load_kW"],
         "DH_electricity_consumption_for_pressure_loss[kWh]": ["pressure_loss_total_kW"],
         "DC_plant_thermal_load[kWh]": ["thermal_load_kW"],
@@ -2312,7 +2292,6 @@ list_metrics_photovoltaic_thermal_panels_et = ['PVT_ET_potential_area_total[m2]'
 list_metrics_photovoltaic_thermal_panels_fp = ['PVT_FP_potential_area_total[m2]', 'PVT_FP_electricity_total[kWh]', 'PVT_FP_heat_total[kWh]', 'PVT_FP_potential_area_roof[m2]', 'PVT_FP_electricity_roof[kWh]', 'PVT_FP_heat_roof[kWh]', 'PVT_FP_potential_area_north[m2]', 'PVT_FP_electricity_north[kWh]', 'PVT_FP_heat_north[kWh]', 'PVT_FP_potential_area_south[m2]', 'PVT_FP_electricity_south[kWh]', 'PVT_FP_heat_south[kWh]', 'PVT_FP_potential_area_east[m2]', 'PVT_FP_electricity_east[kWh]', 'PVT_FP_heat_east[kWh]', 'PVT_FP_potential_area_west[m2]', 'PVT_FP_electricity_west[kWh]', 'PVT_FP_heat_west[kWh]']
 list_metrics_solar_collectors_et = ['SC_ET_potential_area_total[m2]', 'SC_ET_heat_total[kWh]', 'SC_ET_potential_area_roof[m2]', 'SC_ET_heat_roof[kWh]', 'SC_ET_potential_area_north[m2]', 'SC_ET_heat_north[kWh]', 'SC_ET_potential_area_south[m2]', 'SC_ET_heat_south[kWh]', 'SC_ET_potential_area_east[m2]', 'SC_ET_heat_east[kWh]', 'SC_ET_potential_area_west[m2]', 'SC_ET_heat_west[kWh]']
 list_metrics_solar_collectors_fp = ['SC_FP_potential_area_total[m2]','SC_FP_heat_total[kWh]','SC_FP_potential_area_roof[m2]','SC_FP_heat_roof[kWh]','SC_FP_potential_area_north[m2]','SC_FP_heat_north[kWh]','SC_FP_potential_area_south[m2]','SC_FP_heat_south[kWh]','SC_FP_potential_area_east[m2]','SC_FP_heat_east[kWh]','SC_FP_potential_area_west[m2]','SC_FP_heat_west[kWh]']
-list_metrics_other_renewables = ['geothermal_heat_potential[kWh]','area_for_ground_source_heat_pump[m2]', 'sewage_heat_potential[kWh]', 'water_body_heat_potential[kWh]']
 list_metrics_district_heating = ['DH_plant_thermal_load[kWh]','DH_electricity_consumption_for_pressure_loss[kWh]']
 list_metrics_district_cooling = ['DC_plant_thermal_load[kWh]','DC_electricity_consumption_for_pressure_loss[kWh]']
 
@@ -2382,8 +2361,6 @@ def get_list_list_metrics_with_date_plot(list_cea_feature_to_plot):
     if 'sc' in list_cea_feature_to_plot:
         list_list_metrics_with_date.append(list_metrics_solar_collectors_et)
         list_list_metrics_with_date.append(list_metrics_solar_collectors_fp)
-    if 'other_renewables' in list_cea_feature_to_plot:
-        list_list_metrics_with_date.append(list_metrics_other_renewables)
     if 'dh' in list_cea_feature_to_plot:
         list_list_metrics_with_date.append(list_metrics_district_heating)
     if 'dc' in list_cea_feature_to_plot:
@@ -3026,7 +3003,7 @@ def process_building_summary(config, locator,
     # For backward compatibility with functions expecting a single network_name string
     network_name = network_names[0] if network_names else ''
 
-    # list_cea_feature_to_plot = ['demand', 'solar_irradiation', 'pv', 'pvt', 'sc', 'other_renewables', 'dh', 'dc', 'emissions']
+    # list_cea_feature_to_plot = ['demand', 'solar_irradiation', 'pv', 'pvt', 'sc', 'dh', 'dc', 'emissions']
 
     # Step 1: Get Selected Metrics
     if not plot:
