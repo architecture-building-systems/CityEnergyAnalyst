@@ -94,10 +94,54 @@ class SummaryFeature:
     def available(self, locator: cea.inputlocator.InputLocator, list_buildings: list, network_name: str = '') -> bool:
         return bool(self.result_paths(locator, list_buildings, network_name=network_name)[0])
 
+    def load_and_slice(self, hour_start, hour_end, locator, list_metrics, list_buildings, network_name=''):
+        list_paths, list_appendix = self.result_paths(locator, list_buildings, network_name=network_name)
+        list_cea_column_names = map_metrics_and_cea_columns(list_metrics, direction="metrics_to_columns")
+        list_list_useful_cea_results = []
+        if not check_list_nesting(list_paths):
+            list_list_useful_cea_results.append(
+                load_cea_results_from_csv_files(hour_start, hour_end, list_paths, list_cea_column_names)
+            )
+        else:
+            for sublist_paths in list_paths:
+                list_list_useful_cea_results.append(
+                    load_cea_results_from_csv_files(hour_start, hour_end, sublist_paths, list_cea_column_names)
+                )
+        return list_list_useful_cea_results, list_appendix
+
+    def aggregate_building(self, locator, hour_start, hour_end, summary_folder, list_metrics, bool_use_acronym,
+                           list_list_useful_cea_results, list_buildings, list_appendix, list_selected_time_period,
+                           plot=False, network_name=''):
+        exec_aggregate_building(locator, hour_start, hour_end, summary_folder, list_metrics, bool_use_acronym,
+                                list_list_useful_cea_results, list_buildings, list_appendix,
+                                list_selected_time_period, plot=plot, network_name=network_name)
+
 
 @dataclass(frozen=True)
 class ArchitectureFeature(SummaryFeature):
     """Non-time-series building geometry and floor area metrics."""
+
+    def load_and_slice(self, hour_start, hour_end, locator, list_metrics, list_buildings, network_name=''):
+        zone_raw = gpd.read_file(locator.get_zone_geometry())
+        if 'Name' in zone_raw.columns:
+            name_col = 'Name'
+        elif 'name' in zone_raw.columns:
+            name_col = 'name'
+        else:
+            raise KeyError(
+                f"Zone geometry must have either 'Name' or 'name' column. Available columns: {zone_raw.columns.tolist()}"
+            )
+        zone_df = zone_raw.set_index(name_col)
+        # Normalise to 'name' regardless of source casing for calc_useful_areas and downstream merges.
+        zone_df.index.name = 'name'
+        architecture_df = pd.read_csv(locator.get_building_architecture()).set_index('name')
+        result_df = calc_useful_areas(zone_df, architecture_df)
+        architecture_data = result_df[['Af', 'footprint', 'GFA_m2', 'Aocc']].rename(columns={
+            'Af': 'Af_m2',
+            'footprint': 'Aroof_m2',
+            'Aocc': 'Aocc_m2',
+        }).reset_index()
+        return [[architecture_data]], ['architecture']
 
 
 @dataclass(frozen=True)
@@ -184,6 +228,19 @@ class EmissionFeature(BuildingFeature):
     def get_metric_columns(self) -> dict[str, tuple[str, ...]]:
         ctx = get_emission_context()
         return {f"{name}[kgCO2e]": (f"{name}_kgCO2e",) for name in ctx[self.colnames_key]}
+
+
+@dataclass(frozen=True)
+class LifecycleEmissionsFeature(EmissionFeature):
+    """Lifecycle emissions aggregate as a multi-year timeline rather than hourly periods."""
+
+    def aggregate_building(self, locator, hour_start, hour_end, summary_folder, list_metrics, bool_use_acronym,
+                           list_list_useful_cea_results, list_buildings, list_appendix, list_selected_time_period,
+                           plot=False, network_name=''):
+        exec_aggregate_building_lifecycle_emissions(
+            locator, hour_start, hour_end, summary_folder, list_metrics, bool_use_acronym,
+            list_list_useful_cea_results, list_buildings, list_appendix, list_selected_time_period, plot=plot
+        )
 
 
 # Insertion order matches legacy `map_metrics_and_cea_columns` so reverse
@@ -382,7 +439,7 @@ FEATURES: dict[str, SummaryFeature] = {
             locator_method='get_lca_operational_hourly_building',
             colnames_key='hourly_colnames',
         ),
-        EmissionFeature(
+        LifecycleEmissionsFeature(
             name='lifecycle_emissions',
             plot_key='lifecycle-emissions',
             locator_method='get_lca_timeline_building',
@@ -1019,7 +1076,7 @@ def aggregate_or_combine_dataframes(bool_use_acronym, list_dataframes_uncleaned)
             if 'people' in col:
                 # Average "people" columns and round to integer
                 aggregated_df[col] = (aggregated_df[col] / len(list_dataframes)).round().astype(int)
-            elif '_m2' in col or '[m2]' in col:
+            elif _is_area_column(col):
                 # Area columns are already summed, keep as is
                 pass
             else:
@@ -1074,6 +1131,10 @@ def slice_hourly_results_for_custom_time_period(hour_start, hour_end, df):
     return sliced_df
 
 
+def _is_area_column(col: str) -> bool:
+    return '_m2' in col or '[m2]' in col
+
+
 def exec_read_and_slice(hour_start, hour_end, locator, list_metrics, list_buildings, network_name=''):
     """Locate, read, and hour-slice the CEA result files for `list_metrics`, or (for the
     `architecture` feature) compute per-building areas from zone geometry + architecture
@@ -1082,60 +1143,11 @@ def exec_read_and_slice(hour_start, hour_end, locator, list_metrics, list_buildi
     :return: (list_list_useful_cea_results, list_appendix) -- per-source-file result
         DataFrames and their matching appendix labels (e.g. network name).
     """
-    # map the CEA Feature for the selected metrics
     cea_feature = map_metrics_cea_features(list_metrics)
-
-    # locate the path(s) to the results of the CEA Feature
-    list_paths, list_appendix = get_results_path(locator, cea_feature, list_buildings, network_name)
-
-    # get the relevant CEA column names based on selected metrics
-    list_cea_column_names = map_metrics_and_cea_columns(list_metrics, direction="metrics_to_columns")
-
-    list_list_useful_cea_results = []
-    # check if list_paths is nested, for example, for PV, the lists can be nested as there are different types of PV
-    if not check_list_nesting(list_paths):
-        # get the useful CEA results for the user-selected metrics and hours
-        list_useful_cea_results = load_cea_results_from_csv_files(hour_start, hour_end, list_paths, list_cea_column_names)
-        list_list_useful_cea_results.append(list_useful_cea_results)
-    else:
-        for sublist_paths in list_paths:
-            list_useful_cea_results = load_cea_results_from_csv_files(hour_start, hour_end, sublist_paths, list_cea_column_names)
-            list_list_useful_cea_results.append(list_useful_cea_results)
-    
-    # Special handling for architecture feature
-    if cea_feature == 'architecture':
-        # Load source data
-        zone_raw = gpd.read_file(locator.get_zone_geometry())
-        # Handle both 'Name' and 'name' column naming conventions
-        if 'Name' in zone_raw.columns:
-            name_col = 'Name'
-        elif 'name' in zone_raw.columns:
-            name_col = 'name'
-        else:
-            raise KeyError(f"Zone geometry must have either 'Name' or 'name' column. Available columns: {zone_raw.columns.tolist()}")
-        zone_df = zone_raw.set_index(name_col)
-        # Normalise to 'name' regardless of which casing the source used: calc_useful_areas
-        # merges index-to-index and inherits this name, and the reset_index() below turns it
-        # back into a column that filter_cea_results_by_buildings and the later merge both
-        # require to be lowercase 'name'.
-        zone_df.index.name = 'name'
-
-        architecture_df = pd.read_csv(locator.get_building_architecture()).set_index('name')
-
-        # Generate architecture data using calc_useful_areas
-        result_df = calc_useful_areas(zone_df, architecture_df)
-
-        # Extract only the columns needed for architecture metrics
-        architecture_data = result_df[['Af', 'footprint', 'GFA_m2', 'Aocc']].rename(columns={
-            'Af': 'Af_m2',
-            'footprint': 'Aroof_m2',  # Assuming footprint corresponds to roof area
-            'Aocc': 'Aocc_m2'
-        }).reset_index()
-
-        list_list_useful_cea_results.append([architecture_data])
-        list_appendix.append('architecture')
-
-    return list_list_useful_cea_results, list_appendix
+    feature = FEATURES.get(cea_feature)
+    if feature is None:
+        return [[]], []
+    return feature.load_and_slice(hour_start, hour_end, locator, list_metrics, list_buildings, network_name=network_name)
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -1165,9 +1177,9 @@ def aggregate_solar_data_properly_temporal(df, groupby_cols=None):
         grouped = df.groupby(groupby_cols, observed=True)
         
         # Separate area columns from energy columns
-        area_cols = [col for col in df.columns if col.endswith('_m2') or col.endswith('[m2]')]
-        energy_cols = [col for col in df.select_dtypes(include=[int, float]).columns 
-                      if not col.endswith('_m2') and not col.endswith('[m2]') and col not in ([groupby_cols] if isinstance(groupby_cols, str) else groupby_cols if isinstance(groupby_cols, list) else [])]
+        area_cols = [col for col in df.columns if _is_area_column(col)]
+        energy_cols = [col for col in df.select_dtypes(include=[int, float]).columns
+                      if not _is_area_column(col) and col not in ([groupby_cols] if isinstance(groupby_cols, str) else groupby_cols if isinstance(groupby_cols, list) else [])]
         
         result = pd.DataFrame()
         
@@ -1193,8 +1205,8 @@ def aggregate_solar_data_properly_temporal(df, groupby_cols=None):
         return result
     else:
         # Simple aggregation without grouping (annual aggregation)
-        area_cols = [col for col in df.columns if col.endswith('_m2') or col.endswith('[m2]')]
-        energy_cols = [col for col in df.select_dtypes(include=[int, float]).columns if not col.endswith('_m2') and not col.endswith('[m2]')]
+        area_cols = [col for col in df.columns if _is_area_column(col)]
+        energy_cols = [col for col in df.select_dtypes(include=[int, float]).columns if not _is_area_column(col)]
         
         result = pd.Series(dtype=float)
         
@@ -1351,21 +1363,19 @@ def exec_aggregate_building(locator, hour_start, hour_end, summary_folder, list_
                 annually_rows.append(row_sum)
 
         # Create DataFrames for each time period
+        feature = FEATURES.get(appendix)
+        entity_names = (
+            feature.entity_names(locator, list_buildings, network_name=network_name)
+            if feature is not None
+            else list_buildings
+        )
+        num_entities_per_period = len(entity_names)
+
         if annually_rows:
             hourly_annually_df = pd.DataFrame(annually_rows)
             if not hourly_annually_df.empty:
                 # Add coverage ratios, hours fall into the selected hours divided by the nominal hours of the period
                 hourly_annually_df = add_nominal_actual_and_coverage(hourly_annually_df)
-
-                # For heat_rejection, use entity names from the data files instead of zone buildings
-                if appendix == 'heat_rejection':
-                    # Get entity names from heat_rejection_buildings.csv
-                    heat_buildings_df = pd.read_csv(locator.get_heat_rejection_buildings(network_name=network_name))
-                    entity_names = heat_buildings_df['name'].tolist()
-                    num_entities_per_period = len(entity_names)
-                else:
-                    entity_names = list_buildings
-                    num_entities_per_period = len(list_buildings)
 
                 if len(hourly_annually_df) / len(hourly_annually_df['period'].unique().tolist()) == num_entities_per_period:
                     hourly_annually_df.insert(0, 'name', entity_names)
@@ -1380,16 +1390,6 @@ def exec_aggregate_building(locator, hour_start, hour_end, summary_folder, list_
         if monthly_rows:
             monthly_df = pd.DataFrame(monthly_rows)
             if not monthly_df.empty:
-                # For heat_rejection, use entity names from the data files instead of zone buildings
-                if appendix == 'heat_rejection':
-                    # Get entity names from heat_rejection_buildings.csv
-                    heat_buildings_df = pd.read_csv(locator.get_heat_rejection_buildings(network_name=network_name))
-                    entity_names = heat_buildings_df['name'].tolist()
-                    num_entities_per_period = len(entity_names)
-                else:
-                    entity_names = list_buildings
-                    num_entities_per_period = len(list_buildings)
-
                 if len(monthly_df) / len(monthly_df['period'].unique().tolist()) == num_entities_per_period:
                     monthly_df = monthly_df[~(monthly_df['hour_start'].isnull() & monthly_df['hour_end'].isnull())]  # Remove rows with both hour_start and hour_end empty
                     # Add coverage ratios, hours fall into the selected hours divided by the nominal hours of the period
@@ -1412,16 +1412,6 @@ def exec_aggregate_building(locator, hour_start, hour_end, summary_folder, list_
 
                 # Add coverage ratios, hours fall into the selected hours divided by the nominal hours of the period
                 seasonally_df = add_nominal_actual_and_coverage(seasonally_df)
-
-                # For heat_rejection, use entity names from the data files instead of zone buildings
-                if appendix == 'heat_rejection':
-                    # Get entity names from heat_rejection_buildings.csv
-                    heat_buildings_df = pd.read_csv(locator.get_heat_rejection_buildings(network_name=network_name))
-                    entity_names = heat_buildings_df['name'].tolist()
-                    num_entities_per_period = len(entity_names)
-                else:
-                    entity_names = list_buildings
-                    num_entities_per_period = len(list_buildings)
 
                 list_buildings_repeated = [item for item in entity_names for _ in range(len(seasonally_df['period'].unique()))]
                 if len(seasonally_df) / len(seasonally_df['period'].unique().tolist()) == num_entities_per_period:
@@ -1600,7 +1590,7 @@ def exec_aggregate_time_period(bool_use_acronym, list_list_useful_cea_results, l
 
             if 'people' in col:
                 aggregated_col = df.groupby('period', observed=True)[col].mean().round().astype(int)
-            elif '_m2' in col or '[m2]' in col:
+            elif _is_area_column(col):
                 # Area columns should remain constant across time periods (use first value)
                 aggregated_col = df.groupby('period', observed=True)[col].first()
             else:
@@ -3086,8 +3076,9 @@ def process_building_summary(config, locator,
         for list_metrics in list_list_metrics_building:
             try:
                 list_list_useful_cea_results, list_appendix = exec_read_and_slice(hour_start, hour_end, locator, list_metrics, list_buildings, network_name=network_name)
-                if list_appendix == ['lifecycle_emissions']:
-                    exec_aggregate_building_lifecycle_emissions(locator, hour_start, hour_end, summary_folder, list_metrics, bool_use_acronym, list_list_useful_cea_results, list_buildings, list_appendix, list_selected_time_period, plot=plot)
+                feature = FEATURES.get(map_metrics_cea_features(list_metrics))
+                if feature is not None:
+                    feature.aggregate_building(locator, hour_start, hour_end, summary_folder, list_metrics, bool_use_acronym, list_list_useful_cea_results, list_buildings, list_appendix, list_selected_time_period, plot=plot, network_name=network_name)
                 else:
                     exec_aggregate_building(locator, hour_start, hour_end, summary_folder, list_metrics, bool_use_acronym, list_list_useful_cea_results, list_buildings, list_appendix, list_selected_time_period, plot=plot, network_name=network_name)
             except Exception as e:
