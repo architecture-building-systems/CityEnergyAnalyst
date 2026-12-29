@@ -11,7 +11,7 @@ import cea.config
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, UTC
-from typing import Optional
+from typing import Callable, Optional
 import cea.inputlocator
 import geopandas as gpd
 from cea.analysis.lca.emission_timeline import _MAPPING_DICT
@@ -2582,20 +2582,14 @@ def replace_hyphens_with_underscores(string_list):
 
 # ── What-if feature export ────────────────────────────────────────────────────
 
-def _whatif_result_files(locator):
-    """Per what-if feature, the locator method of the file that proves it has results."""
-    return {
-        'final energy': locator.get_final_energy_buildings_file,
-        'emissions': locator.get_emissions_whatif_buildings_file,
-        'heat rejection': locator.get_heat_rejection_whatif_buildings_file,
-        'costs': locator.get_costs_whatif_buildings_file,
-    }
+@dataclass(frozen=True)
+class WhatIfExporter:
+    """Descriptor for one what-if feature exporter."""
 
-
-def _whatifs_with_results(config, locator, feature):
-    """The selected what-ifs that have `feature`'s results; the others are skipped."""
-    result_file = _whatif_result_files(locator)[feature]
-    return [name for name in config.result_summary.what_if_name or [] if os.path.exists(result_file(name))]
+    label: str
+    error_prefix: str
+    result_file_method: str
+    export: Callable
 
 
 def _export_whatif_features(config, locator, summary_folder, list_buildings, errors_encountered):
@@ -2606,68 +2600,40 @@ def _export_whatif_features(config, locator, summary_folder, list_buildings, err
     hour_start, hour_end = get_hours_start_end(config)
     list_selected_time_period = config.result_summary.aggregate_by_time_period
     bool_aggregate_by_building = config.result_summary.aggregate_by_building
+    result_files = _whatif_result_files(locator)
 
     for whatif_name in config.result_summary.what_if_name or []:
-        skipped = [feature for feature, result_file in _whatif_result_files(locator).items()
+        skipped = [feature for feature, result_file in result_files.items()
                    if not os.path.exists(result_file(whatif_name))]
         if skipped:
             print(f"What-if '{whatif_name}': no {', '.join(skipped)} results, skipped.")
 
-    # ── Final energy ──────────────────────────────────────────────────────────
-    whatif_final_energy = _whatifs_with_results(config, locator, 'final energy')
-    for whatif_name in whatif_final_energy:
-        try:
-            _export_whatif_final_energy(locator, summary_folder, whatif_name, list_buildings,
-                                       include_entities, bool_aggregate_by_building,
-                                       list_selected_time_period, hour_start, hour_end)
-        except Exception as e:
-            error_msg = f"What-if final-energy ({whatif_name}): {e}"
-            errors_encountered.append(error_msg)
-            print(f"Warning: {error_msg}")
+    for exporter in WHATIF_EXPORTERS:
+        for whatif_name in _whatifs_with_results(config, locator, exporter.label):
+            try:
+                exporter.export(
+                    locator, summary_folder, whatif_name, list_buildings, include_entities,
+                    bool_aggregate_by_building, list_selected_time_period, hour_start, hour_end,
+                )
+            except Exception as e:
+                error_msg = f"{exporter.error_prefix} ({whatif_name}): {e}"
+                errors_encountered.append(error_msg)
+                print(f"Warning: {error_msg}")
 
-    # ── Lifecycle emissions ───────────────────────────────────────────────────
-    whatif_emissions = _whatifs_with_results(config, locator, 'emissions')
-    for whatif_name in whatif_emissions:
-        try:
-            _export_whatif_lifecycle_emissions(locator, summary_folder, whatif_name, list_buildings,
-                                              include_entities, hour_start, hour_end)
-        except Exception as e:
-            error_msg = f"What-if lifecycle-emissions ({whatif_name}): {e}"
-            errors_encountered.append(error_msg)
-            print(f"Warning: {error_msg}")
 
-    # ── Operational emissions ─────────────────────────────────────────────────
-    for whatif_name in whatif_emissions:
-        try:
-            _export_whatif_operational_emissions(locator, summary_folder, whatif_name, list_buildings,
-                                                include_entities, bool_aggregate_by_building,
-                                                list_selected_time_period, hour_start, hour_end)
-        except Exception as e:
-            error_msg = f"What-if operational-emissions ({whatif_name}): {e}"
-            errors_encountered.append(error_msg)
-            print(f"Warning: {error_msg}")
+def _whatif_result_files(locator):
+    """Per what-if feature, the locator method of the file that proves it has results."""
+    result_files = {}
+    for exporter in WHATIF_EXPORTERS:
+        if exporter.label not in result_files:
+            result_files[exporter.label] = getattr(locator, exporter.result_file_method)
+    return result_files
 
-    # ── Heat rejection ────────────────────────────────────────────────────────
-    whatif_heat = _whatifs_with_results(config, locator, 'heat rejection')
-    for whatif_name in whatif_heat:
-        try:
-            _export_whatif_heat_rejection(locator, summary_folder, whatif_name, list_buildings,
-                                         include_entities, bool_aggregate_by_building,
-                                         list_selected_time_period, hour_start, hour_end)
-        except Exception as e:
-            error_msg = f"What-if heat-rejection ({whatif_name}): {e}"
-            errors_encountered.append(error_msg)
-            print(f"Warning: {error_msg}")
 
-    # ── Costs ─────────────────────────────────────────────────────────────────
-    whatif_costs = _whatifs_with_results(config, locator, 'costs')
-    for whatif_name in whatif_costs:
-        try:
-            _export_whatif_costs(locator, summary_folder, whatif_name, list_buildings, include_entities)
-        except Exception as e:
-            error_msg = f"What-if costs ({whatif_name}): {e}"
-            errors_encountered.append(error_msg)
-            print(f"Warning: {error_msg}")
+def _whatifs_with_results(config, locator, feature):
+    """The selected what-ifs that have `feature`'s results; the others are skipped."""
+    result_file = _whatif_result_files(locator)[feature]
+    return [name for name in config.result_summary.what_if_name or [] if os.path.exists(result_file(name))]
 
 
 def _export_whatif_final_energy(locator, summary_folder, whatif_name, buildings, include_entities,
@@ -2929,6 +2895,44 @@ def _export_whatif_costs(locator, summary_folder, whatif_name, buildings, includ
             out_path = locator.get_export_results_summary_whatif_costs_components_file(summary_folder, whatif_name)
             os.makedirs(os.path.dirname(out_path), exist_ok=True)
             cdf.to_csv(out_path, index=False, float_format='%.3f')
+
+
+WHATIF_EXPORTERS: tuple[WhatIfExporter, ...] = (
+    WhatIfExporter(
+        label='final energy',
+        error_prefix='What-if final-energy',
+        result_file_method='get_final_energy_buildings_file',
+        export=_export_whatif_final_energy,
+    ),
+    WhatIfExporter(
+        label='emissions',
+        error_prefix='What-if lifecycle-emissions',
+        result_file_method='get_emissions_whatif_buildings_file',
+        export=lambda loc, folder, wn, blds, inc, _agg, _periods, hs, he: (
+            _export_whatif_lifecycle_emissions(loc, folder, wn, blds, inc, hs, he)
+        ),
+    ),
+    WhatIfExporter(
+        label='emissions',
+        error_prefix='What-if operational-emissions',
+        result_file_method='get_emissions_whatif_buildings_file',
+        export=_export_whatif_operational_emissions,
+    ),
+    WhatIfExporter(
+        label='heat rejection',
+        error_prefix='What-if heat-rejection',
+        result_file_method='get_heat_rejection_whatif_buildings_file',
+        export=_export_whatif_heat_rejection,
+    ),
+    WhatIfExporter(
+        label='costs',
+        error_prefix='What-if costs',
+        result_file_method='get_costs_whatif_buildings_file',
+        export=lambda loc, folder, wn, blds, inc, _agg, _periods, _hs, _he: (
+            _export_whatif_costs(loc, folder, wn, blds, inc)
+        ),
+    ),
+)
 
 
 def process_building_summary(config, locator,
