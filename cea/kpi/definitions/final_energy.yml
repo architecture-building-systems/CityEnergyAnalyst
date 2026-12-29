@@ -201,6 +201,7 @@ kpis:
           description: Which what-if folder to read final-energy outputs from.
       formula:
         kind: share_of
+        zero_whole_reason: no grid electricity in this what-if
         part:
           kind: aggregate
           op: sum
@@ -235,6 +236,7 @@ kpis:
           description: Which what-if folder to read final-energy outputs from.
       formula:
         kind: share_of
+        zero_whole_reason: no PV generation in this what-if
         part:
           kind: aggregate
           op: sum
@@ -272,6 +274,7 @@ kpis:
           description: Which what-if folder to read final-energy outputs from.
       formula:
         kind: share_of
+        zero_whole_reason: no grid electricity in this what-if
         part:
           kind: aggregate
           op: sum

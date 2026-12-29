@@ -80,7 +80,12 @@ def test_unavailable_without_the_whatif_or_without_pv(locator):
     _write_district(locator, [0.0] * 24, [1.0] * 24)
     assert _value(locator, GENERATION_TO_LOAD)["value"] == 0.0
     no_pv = _value(locator, SELF_CONSUMPTION)
-    assert (no_pv["available"], no_pv["reason"]) == (False, "zero whole in share_of")
+    assert (no_pv["available"], no_pv["reason"]) == (False, "no PV generation in this what-if")
+
+    _write_district(locator, [1.0] * 24, [0.0] * 24)
+    for kpi_id in (GENERATION_TO_LOAD, SELF_SUFFICIENCY):
+        no_load = _value(locator, kpi_id)
+        assert (no_load["available"], no_load["reason"]) == (False, "no grid electricity in this what-if")
 
 
 def test_an_outdated_district_file_asks_to_rerun_the_tool(locator):

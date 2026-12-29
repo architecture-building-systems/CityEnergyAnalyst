@@ -219,6 +219,9 @@ class _ShareOfNode(_FormulaNode):
     whole: "FormulaNode"
     # Returns ``part / whole * 100`` so consumers get a percentage
     # already; the unit on the KPI entry should be ``%``.
+    # Shown to the user when ``whole`` is zero, so say what is missing
+    # (e.g. "no PV generation in this what-if").
+    zero_whole_reason: str = Field(default="zero whole in share_of", min_length=1)
 
     def evaluate(self, df, *, kpi_id: str):
         part = _as_scalar(
@@ -228,7 +231,7 @@ class _ShareOfNode(_FormulaNode):
             self.whole.evaluate(df, kpi_id=kpi_id), kpi_id, "share_of.whole"
         )
         if whole == 0:
-            raise KPINotAvailable(kpi_id, reason="zero whole in share_of")
+            raise KPINotAvailable(kpi_id, reason=self.zero_whole_reason)
         result = float(part / whole) * 100.0
         if not math.isfinite(result):
             raise KPINotAvailable(kpi_id, reason="non-finite result in share_of")
