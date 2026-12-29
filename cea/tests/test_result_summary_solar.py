@@ -63,9 +63,39 @@ def test_partly_matched_hours():
     assert {"hour_start", "hour_end"} <= set(result.columns)
 
 
-def test_no_generation_or_load_gives_zero():
-    result = calc_pv_analytics_by_period(_hours([0.0, 0.0], [0.0, 0.0]), "annually")
-    assert result[PV_ANALYTICS].iloc[0].tolist() == [0.0, 0.0, 0.0]
+def test_no_generation_or_load_gives_nan():
+    both_zero = calc_pv_analytics_by_period(_hours([0.0, 0.0], [0.0, 0.0]), "annually").iloc[0]
+    assert all(pd.isna(both_zero[col]) for col in PV_ANALYTICS)
+
+    no_gen = calc_pv_analytics_by_period(_hours([0.0, 0.0], [2.0, 2.0]), "annually").iloc[0]
+    assert no_gen["PV_generation_to_load[-]"] == 0.0
+    assert no_gen["PV_self_sufficiency[-]"] == 0.0
+    assert pd.isna(no_gen["PV_self_consumption[-]"])
+
+    no_load = calc_pv_analytics_by_period(_hours([3.0, 3.0], [0.0, 0.0]), "annually").iloc[0]
+    assert no_load["PV_self_consumption[-]"] == 0.0
+    assert pd.isna(no_load["PV_generation_to_load[-]"])
+    assert pd.isna(no_load["PV_self_sufficiency[-]"])
+
+
+def test_hourly_pv_analytics_ratios_and_night_nans():
+    result = calc_pv_analytics_by_period(_hours([0.0, 4.0, 1.0], [2.0, 1.0, 3.0]), "hourly")
+    assert result["period"].tolist() == ["H_0000", "H_0001", "H_0002"]
+    assert result["hour_start"].tolist() == [0, 1, 2]
+    assert result["hour_end"].tolist() == [0, 1, 2]
+
+    h0, h1, h2 = result.iloc[0], result.iloc[1], result.iloc[2]
+    assert h0["PV_generation_to_load[-]"] == 0.0
+    assert h0["PV_self_sufficiency[-]"] == 0.0
+    assert pd.isna(h0["PV_self_consumption[-]"])
+
+    assert h1["PV_generation_to_load[-]"] == pytest.approx(4.0)
+    assert h1["PV_self_consumption[-]"] == pytest.approx(0.25)
+    assert h1["PV_self_sufficiency[-]"] == pytest.approx(1.0)
+
+    assert h2["PV_generation_to_load[-]"] == pytest.approx(1 / 3)
+    assert h2["PV_self_consumption[-]"] == pytest.approx(1.0)
+    assert h2["PV_self_sufficiency[-]"] == pytest.approx(1 / 3)
 
 
 def test_monthly_periods():
@@ -146,18 +176,42 @@ def test_analytics_written_for_district_and_buildings(tmp_path):
     assert buildings.set_index("name").loc["B1000", "PV_self_consumption[-]"] == pytest.approx(0.25, abs=0.01)
 
 
+def test_hourly_analytics_written_for_district_only(tmp_path):
+    locator = cea.inputlocator.InputLocator(str(tmp_path / "scenario"))
+    summary = str(tmp_path / "summary")
+    series = {"B1000": _hours([0.0, 4.0], [2.0, 1.0]), "B1001": _hours([0.0, 0.0], [1.0, 1.0])}
+    district = _hours([0.0, 4.0], [3.0, 2.0])
+
+    rs.calc_pv_analytics(locator, 0, 8760, summary, district, series, "pv_installed_with_pv", ["hourly", "daily"],
+                         bool_aggregate_by_building=True, bool_use_acronym=False)
+
+    analytics = os.path.join(summary, "pv", "analytics")
+    district_out = pd.read_csv(os.path.join(analytics, "pv_installed_with_pv_analytics_hourly.csv"))
+    assert district_out["period"].tolist() == ["H_0000", "H_0001"]
+    assert district_out["coverage_ratio"].tolist() == [1.0, 1.0]
+    assert pd.isna(district_out.loc[0, "PV_self_consumption[-]"])
+    assert district_out.loc[1, "PV_self_sufficiency[-]"] == pytest.approx(1.0)
+
+    # Buildings get the coarser periods, but no hourly file
+    assert not os.path.exists(os.path.join(analytics, "pv_installed_with_pv_analytics_hourly_buildings.csv"))
+    buildings_out = pd.read_csv(os.path.join(analytics, "pv_installed_with_pv_analytics_daily_buildings.csv"))
+    b1001 = buildings_out[buildings_out["name"] == "B1001"]
+    assert len(b1001) == 1
+    assert b1001["PV_self_consumption[-]"].isna().all()
+
+
 def test_one_day_selection_writes_every_period(tmp_path):
     # A one-day district frame is one row for daily and monthly; every period must still be written.
     locator = cea.inputlocator.InputLocator(str(tmp_path / "scenario"))
     summary = str(tmp_path / "summary")
     district = _hours([1.0] * 24, [2.0] * 24)
-    periods = ["daily", "monthly", "seasonally", "annually"]
+    periods = ["hourly", "daily", "monthly", "seasonally", "annually"]
 
     rs.calc_pv_analytics(locator, 0, 24, summary, district, {}, "pv_installed_with_pv", periods,
                          bool_aggregate_by_building=False, bool_use_acronym=False)
 
     written = set(os.listdir(os.path.join(summary, "pv", "analytics")))
-    assert written == {f"pv_installed_with_pv_analytics_{p}.csv" for p in ["daily", "monthly", "seasonally"]} | {
+    assert written == {f"pv_installed_with_pv_analytics_{p}.csv" for p in ["hourly", "daily", "monthly", "seasonally"]} | {
         "pv_installed_with_pv_analytics_selected_hours.csv"}
 
 
