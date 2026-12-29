@@ -2176,7 +2176,8 @@ def calc_pv_analytics(locator, hour_start, hour_end, summary_folder, district: O
     """
     Write the PV analytics for one what-if (``appendix``, e.g. ``pv_installed_with_pv``): the
     district (``district``, so buildings share surplus) and, if enabled, each building on its
-    own. Nothing is written when the district has no generation.
+    own. Hourly is written for the district only: per-building hourly ratios would give a very
+    large file of little use. Nothing is written when the district has no generation.
     """
     periods = [p for p in PV_ANALYTICS_PERIODS if p in list_selected_time_period]
     if district is None or not periods or district['generation_kWh'].sum() == 0:
@@ -2190,6 +2191,8 @@ def calc_pv_analytics(locator, hour_start, hour_end, summary_folder, district: O
 
     if bool_aggregate_by_building:
         for period in periods:
+            if period == 'hourly':
+                continue
             rows = []
             for building, series in series_by_building.items():
                 df = add_nominal_actual_and_coverage(calc_pv_analytics_by_period(series, period))

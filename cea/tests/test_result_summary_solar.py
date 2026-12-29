@@ -176,13 +176,13 @@ def test_analytics_written_for_district_and_buildings(tmp_path):
     assert buildings.set_index("name").loc["B1000", "PV_self_consumption[-]"] == pytest.approx(0.25, abs=0.01)
 
 
-def test_hourly_analytics_written_for_district_and_buildings(tmp_path):
+def test_hourly_analytics_written_for_district_only(tmp_path):
     locator = cea.inputlocator.InputLocator(str(tmp_path / "scenario"))
     summary = str(tmp_path / "summary")
     series = {"B1000": _hours([0.0, 4.0], [2.0, 1.0]), "B1001": _hours([0.0, 0.0], [1.0, 1.0])}
     district = _hours([0.0, 4.0], [3.0, 2.0])
 
-    rs.calc_pv_analytics(locator, 0, 8760, summary, district, series, "pv_installed_with_pv", ["hourly"],
+    rs.calc_pv_analytics(locator, 0, 8760, summary, district, series, "pv_installed_with_pv", ["hourly", "daily"],
                          bool_aggregate_by_building=True, bool_use_acronym=False)
 
     analytics = os.path.join(summary, "pv", "analytics")
@@ -192,8 +192,11 @@ def test_hourly_analytics_written_for_district_and_buildings(tmp_path):
     assert pd.isna(district_out.loc[0, "PV_self_consumption[-]"])
     assert district_out.loc[1, "PV_self_sufficiency[-]"] == pytest.approx(1.0)
 
-    buildings_out = pd.read_csv(os.path.join(analytics, "pv_installed_with_pv_analytics_hourly_buildings.csv"))
+    # Buildings get the coarser periods, but no hourly file
+    assert not os.path.exists(os.path.join(analytics, "pv_installed_with_pv_analytics_hourly_buildings.csv"))
+    buildings_out = pd.read_csv(os.path.join(analytics, "pv_installed_with_pv_analytics_daily_buildings.csv"))
     b1001 = buildings_out[buildings_out["name"] == "B1001"]
+    assert len(b1001) == 1
     assert b1001["PV_self_consumption[-]"].isna().all()
 
 
