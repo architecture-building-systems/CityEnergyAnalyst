@@ -437,6 +437,7 @@ def _run(config, locator, whatif_name, output_folder, buildings):
                     'mode': 'whatif' if config.final_energy.overwrite_supply_settings else 'production',
                     'timestamp': datetime.now().isoformat(),
                     'network_name': config.final_energy.network_name,
+                    'plant_supplied_types': sorted(plant_supplied_types),
                 },
                 'buildings': building_configs,
                 'plants': plant_configs,

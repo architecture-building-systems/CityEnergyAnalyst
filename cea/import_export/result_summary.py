@@ -1328,19 +1328,29 @@ def exec_aggregate_building(locator, hour_start, hour_end, summary_folder, list_
 
             # Handle 'monthly' aggregation
             if 'monthly' in list_selected_time_period and 'period_month' in df.columns:
+                month_groups = df.groupby('period_month', observed=True)
                 grouped_monthly = aggregate_solar_data_properly_temporal(df, 'period_month')
                 grouped_monthly['period'] = grouped_monthly.index  # Add 'period' column with month names
-                grouped_monthly['hour_start'] = df.groupby('period_month', observed=True)['period_hour'].first().values
-                grouped_monthly['hour_end'] = df.groupby('period_month', observed=True)['period_hour'].last().values + 1
+                grouped_monthly['hour_start'] = month_groups['period_hour'].first().values
+                grouped_monthly['hour_end'] = month_groups['period_hour'].last().values + 1
+                grouped_monthly['actual_selected_hours'] = month_groups.size().values
                 grouped_monthly.drop(columns=['period_month', 'period_season'], errors='ignore', inplace=True)
                 monthly_rows.extend(grouped_monthly.reset_index(drop=True).to_dict(orient='records'))
 
             # Handle 'seasonally' aggregation
             if 'seasonally' in list_selected_time_period and 'period_season' in df.columns:
+                season_groups = df.groupby('period_season', observed=True)
                 grouped_seasonally = aggregate_solar_data_properly_temporal(df, 'period_season')
                 grouped_seasonally['period'] = grouped_seasonally.index  # Add 'period' column with season names
-                grouped_seasonally['hour_start'] = df.groupby('period_season', observed=True)['period_hour'].first().values
-                grouped_seasonally['hour_end'] = df.groupby('period_season', observed=True)['period_hour'].last().values + 1
+                grouped_seasonally['hour_start'] = season_groups['period_hour'].first().values
+                grouped_seasonally['hour_end'] = season_groups['period_hour'].last().values + 1
+                grouped_seasonally['actual_selected_hours'] = season_groups.size().values
+                for season in grouped_seasonally.index:
+                    s_hours = df.loc[df['period_season'] == season, 'period_hour'].to_numpy()
+                    gaps = np.flatnonzero(np.diff(s_hours) > 1)
+                    if len(gaps) > 0:
+                        grouped_seasonally.loc[season, 'hour_start'] = s_hours[gaps[0] + 1]
+                        grouped_seasonally.loc[season, 'hour_end'] = s_hours[gaps[0]]
                 grouped_seasonally.drop(columns=['period_month', 'period_season'], errors='ignore', inplace=True)
                 seasonally_rows.extend(grouped_seasonally.reset_index(drop=True).to_dict(orient='records'))
 
@@ -1350,6 +1360,7 @@ def exec_aggregate_building(locator, hour_start, hour_end, summary_folder, list_
                 row_sum['period'] = 'selected_hours'  # Add 'period' column for this case
                 row_sum['hour_start'] = df['period_hour'].iloc[0]
                 row_sum['hour_end'] = df['period_hour'].iloc[-1] + 1
+                row_sum['actual_selected_hours'] = len(df)
                 row_sum.drop(labels=['period_month', 'period_season'], errors='ignore', inplace=True)
                 annually_rows.append(row_sum)
 
@@ -1412,22 +1423,6 @@ def exec_aggregate_building(locator, hour_start, hour_end, summary_folder, list_
             seasonally_df = pd.DataFrame(seasonally_rows)
             if not seasonally_df.empty:
                 seasonally_df = seasonally_df[~(seasonally_df['hour_start'].isnull() & seasonally_df['hour_end'].isnull())]  # Remove rows with both hour_start and hour_end empty
-
-                # Handle wrap-around for periods like "Winter"
-                for season in ['Winter']:
-                    indices = seasonally_df['period'] == season
-                    if indices.any():
-                        winter_hours = df[df['period_season'] == season]['period_hour'].values
-                        # Check for gaps in winter_hours
-                        winter_diff = winter_hours[1:] - winter_hours[:-1]
-                        gap_indices = (winter_diff > 1).nonzero()[0]  # Find indices of gaps
-
-                        if len(gap_indices) > 0:  # Winter is non-consecutive
-                            first_chunk_end = winter_hours[gap_indices[0]]  # End of the first chunk
-                            second_chunk_start = winter_hours[gap_indices[0] + 1]  # Start of the second chunk
-                            seasonally_df.loc[indices, 'hour_start'] = second_chunk_start
-                            seasonally_df.loc[indices, 'hour_end'] = first_chunk_end
-                        # If winter_hours is consecutive, no change is needed
 
                 # Add coverage ratios, hours fall into the selected hours divided by the nominal hours of the period
                 seasonally_df = add_nominal_actual_and_coverage(seasonally_df)
@@ -1503,17 +1498,27 @@ def add_nominal_actual_and_coverage(df):
         else:
             return None  # Handle unexpected values
 
+    # Preserve pre-computed exact row counts (e.g. from groupby.size()) so column order
+    # remains ..., hour_start, hour_end, nominal_hours, actual_selected_hours, coverage_ratio.
+    has_actual = 'actual_selected_hours' in df.columns and df['actual_selected_hours'].notna().any()
+    if has_actual:
+        actual = pd.to_numeric(df['actual_selected_hours'], errors='coerce')
+        df = df.drop(columns=['actual_selected_hours'])
+
     # Add 'nominal_hours' column
     df['nominal_hours'] = df['period'].apply(calculate_nominal_hours)
     df['nominal_hours'] = pd.to_numeric(df['nominal_hours'], errors='coerce')
 
     # Calculate 'actual_selected_hours'
-    df['actual_selected_hours'] = df.apply(
-        lambda row: abs(row['hour_end'] - row['hour_start']) + 1
-        if row['hour_end'] >= row['hour_start']
-        else 8760 - row['hour_start'] + 1 + row['hour_end'],
-        axis=1
-    )
+    if has_actual:
+        df['actual_selected_hours'] = actual
+    else:
+        df['actual_selected_hours'] = df.apply(
+            lambda row: abs(row['hour_end'] - row['hour_start']) + 1
+            if row['hour_end'] >= row['hour_start']
+            else 8760 - row['hour_start'] + 1 + row['hour_end'],
+            axis=1
+        )
 
     # Calculate 'coverage_ratio' and round to 2 decimal places
     df['coverage_ratio'] = (df['actual_selected_hours'] / df['nominal_hours']).round(2)
@@ -1621,10 +1626,11 @@ def exec_aggregate_time_period(bool_use_acronym, list_list_useful_cea_results, l
         # Convert 'period_hour' to numeric (if it's not already)
         df['period_hour'] = pd.to_numeric(df['period_hour'], errors='coerce')
 
-        # Add hour_start and hour_end columns
+        # Add hour_start, hour_end, and exact row count columns
         period_groups = df.groupby('period', observed=True)
         aggregated_df['hour_start'] = period_groups['period_hour'].first().values
         aggregated_df['hour_end'] = period_groups['period_hour'].last().values
+        aggregated_df['actual_selected_hours'] = period_groups.size().values
 
         # Add coverage ratios, hours fall into the selected hours divided by the nominal hours of the period
         aggregated_df = add_nominal_actual_and_coverage(aggregated_df)
@@ -1641,22 +1647,15 @@ def exec_aggregate_time_period(bool_use_acronym, list_list_useful_cea_results, l
         cols = ['period'] + [col for col in aggregated_df.columns if col != 'period']
         aggregated_df = aggregated_df[cols]
 
-        # Handle wrap-around for periods like "Winter"
+        # Handle wrap-around for any season spanning the year boundary
         if period == 'seasonally':
-            for season in ['Winter']:
+            for season in aggregated_df['period'].unique():
                 indices = aggregated_df['period'] == season
-                if indices.any():
-                    winter_hours = df[df['period'] == season]['period_hour'].values
-                    # Check for gaps in winter_hours
-                    winter_diff = winter_hours[1:] - winter_hours[:-1]
-                    gap_indices = (winter_diff > 1).nonzero()[0]  # Find indices of gaps
-
-                    if len(gap_indices) > 0:  # Winter is non-consecutive
-                        first_chunk_end = winter_hours[gap_indices[0]]  # End of the first chunk
-                        second_chunk_start = winter_hours[gap_indices[0] + 1]  # Start of the second chunk
-                        aggregated_df.loc[indices, 'hour_start'] = second_chunk_start
-                        aggregated_df.loc[indices, 'hour_end'] = first_chunk_end
-                    # If winter_hours is consecutive, no change is needed
+                season_hours_arr = df.loc[df['period'] == season, 'period_hour'].to_numpy()
+                gaps = np.flatnonzero(np.diff(season_hours_arr) > 1)
+                if len(gaps) > 0:
+                    aggregated_df.loc[indices, 'hour_start'] = season_hours_arr[gaps[0] + 1]
+                    aggregated_df.loc[indices, 'hour_end'] = season_hours_arr[gaps[0]]
 
         return aggregated_df
 
@@ -1671,15 +1670,11 @@ def exec_aggregate_time_period(bool_use_acronym, list_list_useful_cea_results, l
 
         if 'hourly' in list_selected_time_period:
             df_hourly = aggregate_by_period(df_aggregated_results_hourly, 'hourly', date_column='date')
-            # Add coverage ratios, hours fall into the selected hours divided by the nominal hours of the period
-            df_hourly = add_nominal_actual_and_coverage(df_hourly)
             list_df.append(df_hourly)
             list_time_period.append('hourly')
 
         if 'daily' in list_selected_time_period:
             df_daily = aggregate_by_period(df_aggregated_results_hourly, 'daily', date_column='date')
-            # Add coverage ratios, hours fall into the selected hours divided by the nominal hours of the period
-            df_daily = add_nominal_actual_and_coverage(df_daily)
             list_df.append(df_daily)
             list_time_period.append('daily')
 
@@ -1687,8 +1682,6 @@ def exec_aggregate_time_period(bool_use_acronym, list_list_useful_cea_results, l
             df_monthly = aggregate_by_period(df_aggregated_results_hourly, 'monthly', date_column='date')
             if df_monthly is not None and not df_monthly.empty:
                 df_monthly = df_monthly[~(df_monthly['hour_start'].isnull() & df_monthly['hour_end'].isnull())]
-            # Add coverage ratios, hours fall into the selected hours divided by the nominal hours of the period
-            df_monthly = add_nominal_actual_and_coverage(df_monthly)
             list_df.append(df_monthly)
             list_time_period.append('monthly')
 
@@ -1696,15 +1689,11 @@ def exec_aggregate_time_period(bool_use_acronym, list_list_useful_cea_results, l
             df_seasonally = aggregate_by_period(df_aggregated_results_hourly, 'seasonally', date_column='date')
             if df_seasonally is not None and not df_seasonally.empty:
                 df_seasonally = df_seasonally[~(df_seasonally['hour_start'].isnull() & df_seasonally['hour_end'].isnull())]  # Remove rows with both hour_start and hour_end empty
-            # Add coverage ratios, hours fall into the selected hours divided by the nominal hours of the period
-            df_seasonally = add_nominal_actual_and_coverage(df_seasonally)
             list_df.append(df_seasonally)
             list_time_period.append('seasonally')
 
         if 'annually' in list_selected_time_period:
             df_annually = aggregate_by_period(df_aggregated_results_hourly, 'annually', date_column='date')
-            # Add coverage ratios, hours fall into the selected hours divided by the nominal hours of the period
-            df_annually = add_nominal_actual_and_coverage(df_annually)
             list_df.append(df_annually)
             list_time_period.append('annually')
 
