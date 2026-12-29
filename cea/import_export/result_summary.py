@@ -9,8 +9,9 @@ import pandas as pd
 import numpy as np
 import cea.config
 import time
+from dataclasses import dataclass, field
 from datetime import datetime, UTC
-from typing import Optional
+from typing import Callable, Optional
 import cea.inputlocator
 import geopandas as gpd
 from cea.analysis.lca.emission_timeline import _MAPPING_DICT
@@ -53,22 +54,435 @@ season_hours = {
         'Autumn': (30 + 31 + 30) * 24   # Sep, Oct, Nov
 }
 
-# Define metrics for plot
-dict_plot_metrics_cea_feature = {
-    'architecture': 'architecture',
-    'lifecycle_emissions': 'lifecycle-emissions',
-    'operational_emissions': 'operational-emissions',
-    'solar_irradiation': 'solar_irradiation',
-    'demand': 'demand',
-    'pv': 'pv',
-    'pvt_ET': 'pvt',
-    'pvt_FP': 'pvt',
-    'sc_ET': 'sc',
-    'sc_FP': 'sc',
-    'dh': 'dh',
-    'dc': 'dc',
-    'heat_rejection': 'heat-rejection',
+# ── Feature descriptor registry ───────────────────────────────────────────────
+
+@dataclass(frozen=True)
+class SummaryFeature:
+    """Metadata and metric contract for one CEA summary feature."""
+
+    name: str
+    plot_key: str
+    metric_columns: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    extra_metric_columns: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    extra_feature_metrics: tuple[str, ...] = ()
+    feature_metrics_order: tuple[str, ...] = ()
+    config_flag: Optional[str] = None
+    plot_selector: Optional[str] = None
+    has_date: bool = True
+    supports_building_plot: bool = True
+
+    def get_metric_columns(self) -> dict[str, tuple[str, ...]]:
+        return self.metric_columns
+
+    def summary_metrics(self) -> list[str]:
+        return list(self.get_metric_columns().keys())
+
+    def all_feature_metrics(self) -> list[str]:
+        if self.feature_metrics_order:
+            return list(self.feature_metrics_order)
+        return (
+            list(self.extra_metric_columns.keys())
+            + list(self.get_metric_columns().keys())
+            + list(self.extra_feature_metrics)
+        )
+
+    def all_metric_columns(self) -> dict[str, tuple[str, ...]]:
+        return {**self.extra_metric_columns, **self.get_metric_columns()}
+
+    def entity_names(self, locator: cea.inputlocator.InputLocator, list_buildings: list, network_name: str = '') -> list[str]:
+        return list_buildings
+
+    def result_paths(self, locator: cea.inputlocator.InputLocator, list_buildings: list, network_name: str = '') -> tuple[list, list[str]]:
+        return [], []
+
+    def available(self, locator: cea.inputlocator.InputLocator, list_buildings: list, network_name: str = '') -> bool:
+        return bool(self.result_paths(locator, list_buildings, network_name=network_name)[0])
+
+    def load_and_slice(self, hour_start, hour_end, locator, list_metrics, list_buildings, network_name=''):
+        list_paths, list_appendix = self.result_paths(locator, list_buildings, network_name=network_name)
+        list_cea_column_names = map_metrics_and_cea_columns(list_metrics, direction="metrics_to_columns")
+        list_list_useful_cea_results = []
+        if not check_list_nesting(list_paths):
+            list_list_useful_cea_results.append(
+                load_cea_results_from_csv_files(hour_start, hour_end, list_paths, list_cea_column_names)
+            )
+        else:
+            for sublist_paths in list_paths:
+                list_list_useful_cea_results.append(
+                    load_cea_results_from_csv_files(hour_start, hour_end, sublist_paths, list_cea_column_names)
+                )
+        return list_list_useful_cea_results, list_appendix
+
+    def aggregate_building(self, locator, hour_start, hour_end, summary_folder, list_metrics, bool_use_acronym,
+                           list_list_useful_cea_results, list_buildings, list_appendix, list_selected_time_period,
+                           plot=False, network_name=''):
+        exec_aggregate_building(locator, hour_start, hour_end, summary_folder, list_metrics, bool_use_acronym,
+                                list_list_useful_cea_results, list_buildings, list_appendix,
+                                list_selected_time_period, plot=plot, network_name=network_name)
+
+
+@dataclass(frozen=True)
+class ArchitectureFeature(SummaryFeature):
+    """Non-time-series building geometry and floor area metrics."""
+
+    def load_and_slice(self, hour_start, hour_end, locator, list_metrics, list_buildings, network_name=''):
+        zone_raw = gpd.read_file(locator.get_zone_geometry())
+        if 'Name' in zone_raw.columns:
+            name_col = 'Name'
+        elif 'name' in zone_raw.columns:
+            name_col = 'name'
+        else:
+            raise KeyError(
+                f"Zone geometry must have either 'Name' or 'name' column. Available columns: {zone_raw.columns.tolist()}"
+            )
+        zone_df = zone_raw.set_index(name_col)
+        # Normalise to 'name' regardless of source casing for calc_useful_areas and downstream merges.
+        zone_df.index.name = 'name'
+        architecture_df = pd.read_csv(locator.get_building_architecture()).set_index('name')
+        result_df = calc_useful_areas(zone_df, architecture_df)
+        architecture_data = result_df[['Af', 'footprint', 'GFA_m2', 'Aocc']].rename(columns={
+            'Af': 'Af_m2',
+            'footprint': 'Aroof_m2',
+            'Aocc': 'Aocc_m2',
+        }).reset_index()
+        return [[architecture_data]], ['architecture']
+
+
+@dataclass(frozen=True)
+class BuildingFeature(SummaryFeature):
+    """Feature backed by one result file per building via an ``InputLocator`` method."""
+
+    locator_method: str = ""
+
+    def result_paths(self, locator: cea.inputlocator.InputLocator, list_buildings: list, network_name: str = '') -> tuple[list, list[str]]:
+        method = getattr(locator, self.locator_method)
+        return [method(building) for building in list_buildings], [self.name]
+
+
+@dataclass(frozen=True)
+class SolarPotentialFeature(SummaryFeature):
+    """Solar potential family (PV, PVT, SC) filtered to panel types with results on disk."""
+
+    solar_kind: str = ""
+    sc_panel_type: str = ""
+
+    def result_paths(self, locator: cea.inputlocator.InputLocator, list_buildings: list, network_name: str = '') -> tuple[list, list[str]]:
+        list_paths: list = []
+        list_appendix: list[str] = []
+        if self.solar_kind in ('pv', 'pvt'):
+            database_pv = pd.read_csv(
+                locator.get_db4_components_conversion_conversion_technology_csv('PHOTOVOLTAIC_PANELS')
+            )
+            list_panel_type = database_pv['code'].dropna().unique().tolist()
+            if self.solar_kind == 'pv':
+                for panel_type in list_panel_type:
+                    pv_paths = [locator.PV_results(building, panel_type) for building in list_buildings]
+                    if _any_exists(pv_paths):
+                        list_paths.append(pv_paths)
+                        list_appendix.append(f"{self.name}_{panel_type}")
+            else:
+                for panel_type, sc_type in itertools.product(list_panel_type, [self.sc_panel_type]):
+                    pv_paths = [locator.PVT_results(building, panel_type, sc_type) for building in list_buildings]
+                    if _any_exists(pv_paths):
+                        list_paths.append(pv_paths)
+                        list_appendix.append(f"{self.name}_{panel_type}")
+        elif self.solar_kind == 'sc':
+            sc_paths = [locator.SC_results(building, self.sc_panel_type) for building in list_buildings]
+            if _any_exists(sc_paths):
+                list_paths.append(sc_paths)
+                list_appendix.append(self.name)
+        return list_paths, list_appendix
+
+
+@dataclass(frozen=True)
+class NetworkFeature(SummaryFeature):
+    """District thermal network feature (DH or DC) with thermal load and pumping files."""
+
+    network_type: str = ""
+
+    def result_paths(self, locator: cea.inputlocator.InputLocator, list_buildings: list, network_name: str = '') -> tuple[list, list[str]]:
+        path_thermal = locator.get_thermal_network_plant_heat_requirement_file(self.network_type, network_name)
+        path_pump = locator.get_network_energy_pumping_requirements_file(self.network_type, network_name)
+        appendix = f"{self.name}_{network_name}" if network_name else self.name
+        return [path_thermal, path_pump], [appendix]
+
+    def available(self, locator: cea.inputlocator.InputLocator, list_buildings: list, network_name: str = '') -> bool:
+        return os.path.exists(locator.get_thermal_network_plant_heat_requirement_file(self.network_type, network_name))
+
+
+@dataclass(frozen=True)
+class HeatRejectionFeature(SummaryFeature):
+    """Heat rejection includes both buildings and plants listed in ``heat_rejection_buildings.csv``."""
+
+    def entity_names(self, locator: cea.inputlocator.InputLocator, list_buildings: list, network_name: str = '') -> list[str]:
+        heat_buildings_df = pd.read_csv(locator.get_heat_rejection_buildings(network_name=network_name))
+        return heat_buildings_df['name'].tolist()
+
+    def result_paths(self, locator: cea.inputlocator.InputLocator, list_buildings: list, network_name: str = '') -> tuple[list, list[str]]:
+        names = self.entity_names(locator, list_buildings, network_name=network_name)
+        return [locator.get_heat_rejection_hourly_building(name, network_name=network_name) for name in names], [self.name]
+
+
+@dataclass(frozen=True)
+class EmissionFeature(BuildingFeature):
+    """Feature whose metric columns are populated lazily from ``EMISSION_CONTEXT``."""
+
+    colnames_key: str = ""
+
+    def get_metric_columns(self) -> dict[str, tuple[str, ...]]:
+        ctx = get_emission_context()
+        return {f"{name}[kgCO2e]": (f"{name}_kgCO2e",) for name in ctx[self.colnames_key]}
+
+
+@dataclass(frozen=True)
+class LifecycleEmissionsFeature(EmissionFeature):
+    """Lifecycle emissions aggregate as a multi-year timeline rather than hourly periods."""
+
+    def aggregate_building(self, locator, hour_start, hour_end, summary_folder, list_metrics, bool_use_acronym,
+                           list_list_useful_cea_results, list_buildings, list_appendix, list_selected_time_period,
+                           plot=False, network_name=''):
+        exec_aggregate_building_lifecycle_emissions(
+            locator, hour_start, hour_end, summary_folder, list_metrics, bool_use_acronym,
+            list_list_useful_cea_results, list_buildings, list_appendix, list_selected_time_period, plot=plot
+        )
+
+
+# Insertion order matches legacy `map_metrics_and_cea_columns` so reverse
+# `columns_to_metrics` lookups for shared CEA columns (area_PVT_m2, area_SC_m2,
+# thermal_load_kW, pressure_loss_total_kW) keep identical precedence.
+FEATURES: dict[str, SummaryFeature] = {
+    f.name: f
+    for f in (
+        ArchitectureFeature(
+            name='architecture',
+            plot_key='architecture',
+            metric_columns={
+                'conditioned_floor_area[m2]': ('Af_m2',),
+                'roof_area[m2]': ('Aroof_m2',),
+                'gross_floor_area[m2]': ('GFA_m2',),
+                'occupied_floor_area[m2]': ('Aocc_m2',),
+            },
+        ),
+        BuildingFeature(
+            name='demand',
+            plot_key='demand',
+            locator_method='get_demand_results_file',
+            config_flag='building_energy_demand',
+            plot_selector='demand',
+            extra_metric_columns={
+                'grid_electricity_consumption[kWh]': ('GRID_kWh',),
+            },
+            metric_columns={
+                'enduse_electricity_demand[kWh]': ('E_sys_kWh',),
+                'enduse_cooling_demand[kWh]': ('QC_sys_kWh',),
+                'enduse_space_cooling_demand[kWh]': ('Qcs_sys_kWh',),
+                'enduse_heating_demand[kWh]': ('QH_sys_kWh',),
+                'enduse_space_heating_demand[kWh]': ('Qhs_sys_kWh',),
+                'enduse_dhw_demand[kWh]': ('Qww_sys_kWh',),
+            },
+        ),
+        BuildingFeature(
+            name='solar_irradiation',
+            plot_key='solar_irradiation',
+            locator_method='get_radiation_building',
+            config_flag='solar_irradiation',
+            plot_selector='solar_irradiation',
+            metric_columns={
+                'irradiation_roof[kWh]': ('roofs_top_kW',),
+                'irradiation_window_north[kWh]': ('windows_north_kW',),
+                'irradiation_wall_north[kWh]': ('walls_north_kW',),
+                'irradiation_window_south[kWh]': ('windows_south_kW',),
+                'irradiation_wall_south[kWh]': ('walls_south_kW',),
+                'irradiation_window_east[kWh]': ('windows_east_kW',),
+                'irradiation_wall_east[kWh]': ('walls_east_kW',),
+                'irradiation_window_west[kWh]': ('windows_west_kW',),
+                'irradiation_wall_west[kWh]': ('walls_west_kW',),
+            },
+        ),
+        SolarPotentialFeature(
+            name='pv',
+            plot_key='pv',
+            solar_kind='pv',
+            config_flag='solar_energy_potentials',
+            plot_selector='pv',
+            metric_columns={
+                'PV_potential_area_total[m2]': ('area_PV_m2',),
+                'PV_electricity_total[kWh]': ('E_PV_gen_kWh',),
+                'PV_potential_area_roof[m2]': ('PV_roofs_top_m2',),
+                'PV_electricity_roof[kWh]': ('PV_roofs_top_E_kWh',),
+                'PV_potential_area_north[m2]': ('PV_walls_north_m2',),
+                'PV_electricity_north[kWh]': ('PV_walls_north_E_kWh',),
+                'PV_potential_area_south[m2]': ('PV_walls_south_m2',),
+                'PV_electricity_south[kWh]': ('PV_walls_south_E_kWh',),
+                'PV_potential_area_east[m2]': ('PV_walls_east_m2',),
+                'PV_electricity_east[kWh]': ('PV_walls_east_E_kWh',),
+                'PV_potential_area_west[m2]': ('PV_walls_west_m2',),
+                'PV_electricity_west[kWh]': ('PV_walls_west_E_kWh',),
+            },
+            extra_feature_metrics=tuple(PV_ANALYTICS),
+        ),
+        SolarPotentialFeature(
+            name='pvt_ET',
+            plot_key='pvt',
+            solar_kind='pvt',
+            sc_panel_type='ET',
+            config_flag='solar_energy_potentials',
+            plot_selector='pvt',
+            metric_columns={
+                'PVT_ET_potential_area_total[m2]': ('area_PVT_m2',),
+                'PVT_ET_electricity_total[kWh]': ('E_PVT_gen_kWh',),
+                'PVT_ET_heat_total[kWh]': ('Q_PVT_gen_kWh',),
+                'PVT_ET_potential_area_roof[m2]': ('PVT_ET_roofs_top_m2',),
+                'PVT_ET_electricity_roof[kWh]': ('PVT_ET_roofs_top_E_kWh',),
+                'PVT_ET_heat_roof[kWh]': ('PVT_ET_roofs_top_Q_kWh',),
+                'PVT_ET_potential_area_north[m2]': ('PVT_ET_walls_north_m2',),
+                'PVT_ET_electricity_north[kWh]': ('PVT_ET_walls_north_E_kWh',),
+                'PVT_ET_heat_north[kWh]': ('PVT_ET_walls_north_Q_kWh',),
+                'PVT_ET_potential_area_south[m2]': ('PVT_ET_walls_south_m2',),
+                'PVT_ET_electricity_south[kWh]': ('PVT_ET_walls_south_E_kWh',),
+                'PVT_ET_heat_south[kWh]': ('PVT_ET_walls_south_Q_kWh',),
+                'PVT_ET_potential_area_east[m2]': ('PVT_ET_walls_east_m2',),
+                'PVT_ET_electricity_east[kWh]': ('PVT_ET_walls_east_E_kWh',),
+                'PVT_ET_heat_east[kWh]': ('PVT_ET_walls_east_Q_kWh',),
+                'PVT_ET_potential_area_west[m2]': ('PVT_ET_walls_west_m2',),
+                'PVT_ET_electricity_west[kWh]': ('PVT_ET_walls_west_E_kWh',),
+                'PVT_ET_heat_west[kWh]': ('PVT_ET_walls_west_Q_kWh',),
+            },
+        ),
+        SolarPotentialFeature(
+            name='pvt_FP',
+            plot_key='pvt',
+            solar_kind='pvt',
+            sc_panel_type='FP',
+            config_flag='solar_energy_potentials',
+            plot_selector='pvt',
+            metric_columns={
+                'PVT_FP_potential_area_total[m2]': ('area_PVT_m2',),
+                'PVT_FP_electricity_total[kWh]': ('E_PVT_gen_kWh',),
+                'PVT_FP_heat_total[kWh]': ('Q_PVT_gen_kWh',),
+                'PVT_FP_potential_area_roof[m2]': ('PVT_FP_roofs_top_m2',),
+                'PVT_FP_electricity_roof[kWh]': ('PVT_FP_roofs_top_E_kWh',),
+                'PVT_FP_heat_roof[kWh]': ('PVT_FP_roofs_top_Q_kWh',),
+                'PVT_FP_potential_area_north[m2]': ('PVT_FP_walls_north_m2',),
+                'PVT_FP_electricity_north[kWh]': ('PVT_FP_walls_north_E_kWh',),
+                'PVT_FP_heat_north[kWh]': ('PVT_FP_walls_north_Q_kWh',),
+                'PVT_FP_potential_area_south[m2]': ('PVT_FP_walls_south_m2',),
+                'PVT_FP_electricity_south[kWh]': ('PVT_FP_walls_south_E_kWh',),
+                'PVT_FP_heat_south[kWh]': ('PVT_FP_walls_south_Q_kWh',),
+                'PVT_FP_potential_area_east[m2]': ('PVT_FP_walls_east_m2',),
+                'PVT_FP_electricity_east[kWh]': ('PVT_FP_walls_east_E_kWh',),
+                'PVT_FP_heat_east[kWh]': ('PVT_FP_walls_east_Q_kWh',),
+                'PVT_FP_potential_area_west[m2]': ('PVT_FP_walls_west_m2',),
+                'PVT_FP_electricity_west[kWh]': ('PVT_FP_walls_west_E_kWh',),
+                'PVT_FP_heat_west[kWh]': ('PVT_FP_walls_west_Q_kWh',),
+            },
+        ),
+        SolarPotentialFeature(
+            name='sc_ET',
+            plot_key='sc',
+            solar_kind='sc',
+            sc_panel_type='ET',
+            config_flag='solar_energy_potentials',
+            plot_selector='sc',
+            metric_columns={
+                'SC_ET_potential_area_total[m2]': ('area_SC_m2',),
+                'SC_ET_heat_total[kWh]': ('Q_SC_gen_kWh',),
+                'SC_ET_potential_area_roof[m2]': ('SC_ET_roofs_top_m2',),
+                'SC_ET_heat_roof[kWh]': ('SC_ET_roofs_top_Q_kWh',),
+                'SC_ET_potential_area_north[m2]': ('SC_ET_walls_north_m2',),
+                'SC_ET_heat_north[kWh]': ('SC_ET_walls_north_Q_kWh',),
+                'SC_ET_potential_area_south[m2]': ('SC_ET_walls_south_m2',),
+                'SC_ET_heat_south[kWh]': ('SC_ET_walls_south_Q_kWh',),
+                'SC_ET_potential_area_east[m2]': ('SC_ET_walls_east_m2',),
+                'SC_ET_heat_east[kWh]': ('SC_ET_walls_east_Q_kWh',),
+                'SC_ET_potential_area_west[m2]': ('SC_ET_walls_west_m2',),
+                'SC_ET_heat_west[kWh]': ('SC_ET_walls_west_Q_kWh',),
+            },
+        ),
+        SolarPotentialFeature(
+            name='sc_FP',
+            plot_key='sc',
+            solar_kind='sc',
+            sc_panel_type='FP',
+            config_flag='solar_energy_potentials',
+            plot_selector='sc',
+            metric_columns={
+                'SC_FP_potential_area_total[m2]': ('area_SC_m2',),
+                'SC_FP_heat_total[kWh]': ('Q_FP_gen_kWh',),
+                'SC_FP_potential_area_roof[m2]': ('SC_FP_roofs_top_m2',),
+                'SC_FP_heat_roof[kWh]': ('SC_FP_roofs_top_Q_kWh',),
+                'SC_FP_potential_area_north[m2]': ('SC_FP_walls_north_m2',),
+                'SC_FP_heat_north[kWh]': ('SC_FP_walls_north_Q_kWh',),
+                'SC_FP_potential_area_south[m2]': ('SC_FP_walls_south_m2',),
+                'SC_FP_heat_south[kWh]': ('SC_FP_walls_south_Q_kWh',),
+                'SC_FP_potential_area_east[m2]': ('SC_FP_walls_east_m2',),
+                'SC_FP_heat_east[kWh]': ('SC_FP_walls_east_Q_kWh',),
+                'SC_FP_potential_area_west[m2]': ('SC_FP_walls_west_m2',),
+                'SC_FP_heat_west[kWh]': ('SC_FP_walls_west_Q_kWh',),
+            },
+        ),
+        NetworkFeature(
+            name='dh',
+            plot_key='dh',
+            network_type='DH',
+            plot_selector='dh',
+            supports_building_plot=False,
+            metric_columns={
+                'DH_plant_thermal_load[kWh]': ('thermal_load_kW',),
+                'DH_electricity_consumption_for_pressure_loss[kWh]': ('pressure_loss_total_kW',),
+            },
+            feature_metrics_order=(
+                'DH_plant_thermal_load[kWh]',
+                'DH_plant_power[kW]',
+                'DH_electricity_consumption_for_pressure_loss[kWh]',
+                'DH_plant_pumping_power[kW]',
+            ),
+        ),
+        NetworkFeature(
+            name='dc',
+            plot_key='dc',
+            network_type='DC',
+            plot_selector='dc',
+            supports_building_plot=False,
+            metric_columns={
+                'DC_plant_thermal_load[kWh]': ('thermal_load_kW',),
+                'DC_electricity_consumption_for_pressure_loss[kWh]': ('pressure_loss_total_kW',),
+            },
+            feature_metrics_order=(
+                'DC_plant_thermal_load[kWh]',
+                'DC_plant_power[kW]',
+                'DC_electricity_consumption_for_pressure_loss[kWh]',
+                'DC_plant_pumping_power[kW]',
+            ),
+        ),
+        EmissionFeature(
+            name='operational_emissions',
+            plot_key='operational-emissions',
+            locator_method='get_lca_operational_hourly_building',
+            colnames_key='hourly_colnames',
+            plot_selector='operational_emissions',
+        ),
+        LifecycleEmissionsFeature(
+            name='lifecycle_emissions',
+            plot_key='lifecycle-emissions',
+            locator_method='get_lca_timeline_building',
+            colnames_key='yearly_colnames',
+            plot_selector='lifecycle_emissions',
+            has_date=False,
+        ),
+        HeatRejectionFeature(
+            name='heat_rejection',
+            plot_key='heat-rejection',
+            plot_selector='heat_rejection',
+            metric_columns={
+                'heat_rejection[kWh]': ('heat_rejection_kWh',),
+            },
+        ),
+    )
 }
+
+# Define metrics for plot
+dict_plot_metrics_cea_feature = {f.name: f.plot_key for f in FEATURES.values()}
 
 # TODO: Remove this from global state
 EMISSION_CONTEXT = None
@@ -281,102 +695,10 @@ def _any_exists(paths) -> bool:
 def get_results_path(locator: cea.inputlocator.InputLocator, cea_feature: str, list_buildings: list, network_name: str = '')-> tuple[list[str], list[str]]:
     """Result files for `cea_feature`, and their appendix labels. Solar potential families list
     only the panel / collector types with a result file for at least one building."""
-
-    list_paths = []
-    list_appendix = []
-
-    if cea_feature == 'demand':
-        for building in list_buildings:
-            path = locator.get_demand_results_file(building)
-            list_paths.append(path)
-        list_appendix.append(cea_feature)
-
-    if cea_feature == 'lifecycle_emissions':
-        for building in list_buildings:
-            path = locator.get_lca_timeline_building(building)
-            list_paths.append(path)
-        list_appendix.append(cea_feature)
-
-    if cea_feature == 'operational_emissions':
-        for building in list_buildings:
-            path = locator.get_lca_operational_hourly_building(building)
-            list_paths.append(path)
-        list_appendix.append(cea_feature)
-
-    if cea_feature == 'heat_rejection':
-        # Heat rejection includes both buildings and plants
-        # Read from heat_rejection_buildings.csv to get all entities
-        heat_buildings_df = pd.read_csv(locator.get_heat_rejection_buildings(network_name=network_name))
-        entity_names = heat_buildings_df['name'].tolist()
-        for entity_name in entity_names:
-            path = locator.get_heat_rejection_hourly_building(entity_name, network_name=network_name)
-            list_paths.append(path)
-        list_appendix.append(cea_feature)
-
-    if cea_feature == 'solar_irradiation':
-        for building in list_buildings:
-            path = locator.get_radiation_building(building)
-            list_paths.append(path)
-        list_appendix.append(cea_feature)
-
-    if cea_feature == 'pv':
-        database_pv = pd.read_csv(locator.get_db4_components_conversion_conversion_technology_csv('PHOTOVOLTAIC_PANELS'))
-        list_panel_type = database_pv['code'].dropna().unique().tolist()
-        for panel_type in list_panel_type:
-            pv_paths = [locator.PV_results(building, panel_type) for building in list_buildings]
-            if _any_exists(pv_paths):
-                list_paths.append(pv_paths)
-                list_appendix.append(f"{cea_feature}_{panel_type}")
-
-    if cea_feature == 'pvt_ET':
-        database_pv = pd.read_csv(locator.get_db4_components_conversion_conversion_technology_csv('PHOTOVOLTAIC_PANELS'))
-        list_panel_type = database_pv['code'].dropna().unique().tolist()
-        for panel_type, sc_panel_type in itertools.product(list_panel_type, ['ET']):
-            pv_paths = [locator.PVT_results(building, panel_type, sc_panel_type) for building in list_buildings]
-            if _any_exists(pv_paths):
-                list_paths.append(pv_paths)
-                list_appendix.append(f"{cea_feature}_{panel_type}")
-
-    if cea_feature == 'pvt_FP':
-        database_pv = pd.read_csv(locator.get_db4_components_conversion_conversion_technology_csv('PHOTOVOLTAIC_PANELS'))
-        list_panel_type = database_pv['code'].dropna().unique().tolist()
-        for panel_type, sc_panel_type in itertools.product(list_panel_type, ['FP']):
-            pv_paths = [locator.PVT_results(building, panel_type, sc_panel_type) for building in list_buildings]
-            if _any_exists(pv_paths):
-                list_paths.append(pv_paths)
-                list_appendix.append(f"{cea_feature}_{panel_type}")
-
-    if cea_feature == 'sc_ET':
-        sc_paths = [locator.SC_results(building, 'ET') for building in list_buildings]
-        if _any_exists(sc_paths):
-            list_paths.append(sc_paths)
-            list_appendix.append(f"{cea_feature}")
-
-    if cea_feature == 'sc_FP':
-        sc_paths = [locator.SC_results(building, 'FP') for building in list_buildings]
-        if _any_exists(sc_paths):
-            list_paths.append(sc_paths)
-            list_appendix.append(f"{cea_feature}")
-
-    if cea_feature == 'dh':
-        path_thermal = locator.get_thermal_network_plant_heat_requirement_file('DH', network_name)
-        path_pump = locator.get_network_energy_pumping_requirements_file('DH', network_name)
-        list_paths.append(path_thermal)
-        list_paths.append(path_pump)
-        # Include network name in appendix if provided
-        appendix = f"{cea_feature}_{network_name}" if network_name else cea_feature
-        list_appendix.append(appendix)
-
-    if cea_feature == 'dc':
-        path_thermal = locator.get_thermal_network_plant_heat_requirement_file('DC', network_name)
-        path_pump = locator.get_network_energy_pumping_requirements_file('DC', network_name)
-        list_paths.append(path_thermal)
-        list_paths.append(path_pump)
-        # Include network name in appendix if provided
-        appendix = f"{cea_feature}_{network_name}" if network_name else cea_feature
-        list_appendix.append(appendix)
-
-    return list_paths, list_appendix
+    feature = FEATURES.get(cea_feature)
+    if feature is None:
+        return [], []
+    return feature.result_paths(locator, list_buildings, network_name=network_name)
 
 
 def map_metrics_cea_features(list_metrics_or_features, direction="metrics_to_features"):
@@ -395,137 +717,9 @@ def map_metrics_cea_features(list_metrics_or_features, direction="metrics_to_fea
     Raises:
     - ValueError: If the direction is invalid.
     """
-    emission_context = get_emission_context()
-
     mapping_dict = {
-        "architecture": [
-            "conditioned_floor_area[m2]",
-            "roof_area[m2]",
-            "gross_floor_area[m2]",
-            "occupied_floor_area[m2]",
-        ],
-        "demand": [
-            "grid_electricity_consumption[kWh]",
-            "enduse_electricity_demand[kWh]",
-            "enduse_cooling_demand[kWh]",
-            "enduse_space_cooling_demand[kWh]",
-            "enduse_heating_demand[kWh]",
-            "enduse_space_heating_demand[kWh]",
-            "enduse_dhw_demand[kWh]",
-        ],
-        "lifecycle_emissions": emission_context["list_metrics_lifecycle_emissions"],
-        "operational_emissions": emission_context["list_metrics_operational_emissions"],
-        "heat_rejection": [
-            "heat_rejection[kWh]",
-        ],
-        "solar_irradiation": [
-            "irradiation_roof[kWh]",
-            "irradiation_window_north[kWh]",
-            "irradiation_wall_north[kWh]",
-            "irradiation_window_south[kWh]",
-            "irradiation_wall_south[kWh]",
-            "irradiation_window_east[kWh]",
-            "irradiation_wall_east[kWh]",
-            "irradiation_window_west[kWh]",
-            "irradiation_wall_west[kWh]",
-        ],
-        "pv": [
-            "PV_potential_area_total[m2]",
-            "PV_electricity_total[kWh]",
-            "PV_potential_area_roof[m2]",
-            "PV_electricity_roof[kWh]",
-            "PV_potential_area_north[m2]",
-            "PV_electricity_north[kWh]",
-            "PV_potential_area_south[m2]",
-            "PV_electricity_south[kWh]",
-            "PV_potential_area_east[m2]",
-            "PV_electricity_east[kWh]",
-            "PV_potential_area_west[m2]",
-            "PV_electricity_west[kWh]",
-            "PV_generation_to_load[-]",
-            "PV_self_consumption[-]",
-            "PV_self_sufficiency[-]",
-        ],
-        "pvt_ET": [
-            "PVT_ET_potential_area_total[m2]",
-            "PVT_ET_electricity_total[kWh]",
-            "PVT_ET_heat_total[kWh]",
-            "PVT_ET_potential_area_roof[m2]",
-            "PVT_ET_electricity_roof[kWh]",
-            "PVT_ET_heat_roof[kWh]",
-            "PVT_ET_potential_area_north[m2]",
-            "PVT_ET_electricity_north[kWh]",
-            "PVT_ET_heat_north[kWh]",
-            "PVT_ET_potential_area_south[m2]",
-            "PVT_ET_electricity_south[kWh]",
-            "PVT_ET_heat_south[kWh]",
-            "PVT_ET_potential_area_east[m2]",
-            "PVT_ET_electricity_east[kWh]",
-            "PVT_ET_heat_east[kWh]",
-            "PVT_ET_potential_area_west[m2]",
-            "PVT_ET_electricity_west[kWh]",
-            "PVT_ET_heat_west[kWh]",
-        ],
-        "pvt_FP": [
-            "PVT_FP_potential_area_total[m2]",
-            "PVT_FP_electricity_total[kWh]",
-            "PVT_FP_heat_total[kWh]",
-            "PVT_FP_potential_area_roof[m2]",
-            "PVT_FP_electricity_roof[kWh]",
-            "PVT_FP_heat_roof[kWh]",
-            "PVT_FP_potential_area_north[m2]",
-            "PVT_FP_electricity_north[kWh]",
-            "PVT_FP_heat_north[kWh]",
-            "PVT_FP_potential_area_south[m2]",
-            "PVT_FP_electricity_south[kWh]",
-            "PVT_FP_heat_south[kWh]",
-            "PVT_FP_potential_area_east[m2]",
-            "PVT_FP_electricity_east[kWh]",
-            "PVT_FP_heat_east[kWh]",
-            "PVT_FP_potential_area_west[m2]",
-            "PVT_FP_electricity_west[kWh]",
-            "PVT_FP_heat_west[kWh]",
-        ],
-        "sc_ET": [
-            "SC_ET_potential_area_total[m2]",
-            "SC_ET_heat_total[kWh]",
-            "SC_ET_potential_area_roof[m2]",
-            "SC_ET_heat_roof[kWh]",
-            "SC_ET_potential_area_north[m2]",
-            "SC_ET_heat_north[kWh]",
-            "SC_ET_potential_area_south[m2]",
-            "SC_ET_heat_south[kWh]",
-            "SC_ET_potential_area_east[m2]",
-            "SC_ET_heat_east[kWh]",
-            "SC_ET_potential_area_west[m2]",
-            "SC_ET_heat_west[kWh]",
-        ],
-        "sc_FP": [
-            "SC_FP_potential_area_total[m2]",
-            "SC_FP_heat_total[kWh]",
-            "SC_FP_potential_area_roof[m2]",
-            "SC_FP_heat_roof[kWh]",
-            "SC_FP_potential_area_north[m2]",
-            "SC_FP_heat_north[kWh]",
-            "SC_FP_potential_area_south[m2]",
-            "SC_FP_heat_south[kWh]",
-            "SC_FP_potential_area_east[m2]",
-            "SC_FP_heat_east[kWh]",
-            "SC_FP_potential_area_west[m2]",
-            "SC_FP_heat_west[kWh]",
-        ],
-        "dh": [
-            "DH_plant_thermal_load[kWh]",
-            "DH_plant_power[kW]",
-            "DH_electricity_consumption_for_pressure_loss[kWh]",
-            "DH_plant_pumping_power[kW]",
-        ],
-        "dc": [
-            "DC_plant_thermal_load[kWh]",
-            "DC_plant_power[kW]",
-            "DC_electricity_consumption_for_pressure_loss[kWh]",
-            "DC_plant_pumping_power[kW]",
-        ],
+        name: feature.all_feature_metrics()
+        for name, feature in FEATURES.items()
     }
 
     if direction == "metrics_to_features":
@@ -586,115 +780,10 @@ def map_metrics_and_cea_columns(input_list, direction="metrics_to_columns"):
     Returns:
     - list: A list of mapped values (CEA column names or metrics).
     """
-    emission_context = get_emission_context()
-
-    mapping_dict = {
-        "conditioned_floor_area[m2]": ["Af_m2"],
-        "roof_area[m2]": ["Aroof_m2"],
-        "gross_floor_area[m2]": ["GFA_m2"],
-        "occupied_floor_area[m2]": ["Aocc_m2"],
-        "grid_electricity_consumption[kWh]": ["GRID_kWh"],
-        "enduse_electricity_demand[kWh]": ["E_sys_kWh"],
-        "enduse_cooling_demand[kWh]": ["QC_sys_kWh"],
-        "enduse_space_cooling_demand[kWh]": ["Qcs_sys_kWh"],
-        "enduse_heating_demand[kWh]": ["QH_sys_kWh"],
-        "enduse_space_heating_demand[kWh]": ["Qhs_sys_kWh"],
-        "enduse_dhw_demand[kWh]": ["Qww_sys_kWh"],
-        "irradiation_roof[kWh]": ["roofs_top_kW"],
-        "irradiation_window_north[kWh]": ["windows_north_kW"],
-        "irradiation_wall_north[kWh]": ["walls_north_kW"],
-        "irradiation_window_south[kWh]": ["windows_south_kW"],
-        "irradiation_wall_south[kWh]": ["walls_south_kW"],
-        "irradiation_window_east[kWh]": ["windows_east_kW"],
-        "irradiation_wall_east[kWh]": ["walls_east_kW"],
-        "irradiation_window_west[kWh]": ["windows_west_kW"],
-        "irradiation_wall_west[kWh]": ["walls_west_kW"],
-        "PV_potential_area_total[m2]": ["area_PV_m2"],
-        "PV_electricity_total[kWh]": ["E_PV_gen_kWh"],
-        "PV_potential_area_roof[m2]": ["PV_roofs_top_m2"],
-        "PV_electricity_roof[kWh]": ["PV_roofs_top_E_kWh"],
-        "PV_potential_area_north[m2]": ["PV_walls_north_m2"],
-        "PV_electricity_north[kWh]": ["PV_walls_north_E_kWh"],
-        "PV_potential_area_south[m2]": ["PV_walls_south_m2"],
-        "PV_electricity_south[kWh]": ["PV_walls_south_E_kWh"],
-        "PV_potential_area_east[m2]": ["PV_walls_east_m2"],
-        "PV_electricity_east[kWh]": ["PV_walls_east_E_kWh"],
-        "PV_potential_area_west[m2]": ["PV_walls_west_m2"],
-        "PV_electricity_west[kWh]": ["PV_walls_west_E_kWh"],
-        "PVT_ET_potential_area_total[m2]": ["area_PVT_m2"],
-        "PVT_ET_electricity_total[kWh]": ["E_PVT_gen_kWh"],
-        "PVT_ET_heat_total[kWh]": ["Q_PVT_gen_kWh"],
-        "PVT_ET_potential_area_roof[m2]": ["PVT_ET_roofs_top_m2"],
-        "PVT_ET_electricity_roof[kWh]": ["PVT_ET_roofs_top_E_kWh"],
-        "PVT_ET_heat_roof[kWh]": ["PVT_ET_roofs_top_Q_kWh"],
-        "PVT_ET_potential_area_north[m2]": ["PVT_ET_walls_north_m2"],
-        "PVT_ET_electricity_north[kWh]": ["PVT_ET_walls_north_E_kWh"],
-        "PVT_ET_heat_north[kWh]": ["PVT_ET_walls_north_Q_kWh"],
-        "PVT_ET_potential_area_south[m2]": ["PVT_ET_walls_south_m2"],
-        "PVT_ET_electricity_south[kWh]": ["PVT_ET_walls_south_E_kWh"],
-        "PVT_ET_heat_south[kWh]": ["PVT_ET_walls_south_Q_kWh"],
-        "PVT_ET_potential_area_east[m2]": ["PVT_ET_walls_east_m2"],
-        "PVT_ET_electricity_east[kWh]": ["PVT_ET_walls_east_E_kWh"],
-        "PVT_ET_heat_east[kWh]": ["PVT_ET_walls_east_Q_kWh"],
-        "PVT_ET_potential_area_west[m2]": ["PVT_ET_walls_west_m2"],
-        "PVT_ET_electricity_west[kWh]": ["PVT_ET_walls_west_E_kWh"],
-        "PVT_ET_heat_west[kWh]": ["PVT_ET_walls_west_Q_kWh"],
-        "PVT_FP_potential_area_total[m2]": ["area_PVT_m2"],
-        "PVT_FP_electricity_total[kWh]": ["E_PVT_gen_kWh"],
-        "PVT_FP_heat_total[kWh]": ["Q_PVT_gen_kWh"],
-        "PVT_FP_potential_area_roof[m2]": ["PVT_FP_roofs_top_m2"],
-        "PVT_FP_electricity_roof[kWh]": ["PVT_FP_roofs_top_E_kWh"],
-        "PVT_FP_heat_roof[kWh]": ["PVT_FP_roofs_top_Q_kWh"],
-        "PVT_FP_potential_area_north[m2]": ["PVT_FP_walls_north_m2"],
-        "PVT_FP_electricity_north[kWh]": ["PVT_FP_walls_north_E_kWh"],
-        "PVT_FP_heat_north[kWh]": ["PVT_FP_walls_north_Q_kWh"],
-        "PVT_FP_potential_area_south[m2]": ["PVT_FP_walls_south_m2"],
-        "PVT_FP_electricity_south[kWh]": ["PVT_FP_walls_south_E_kWh"],
-        "PVT_FP_heat_south[kWh]": ["PVT_FP_walls_south_Q_kWh"],
-        "PVT_FP_potential_area_east[m2]": ["PVT_FP_walls_east_m2"],
-        "PVT_FP_electricity_east[kWh]": ["PVT_FP_walls_east_E_kWh"],
-        "PVT_FP_heat_east[kWh]": ["PVT_FP_walls_east_Q_kWh"],
-        "PVT_FP_potential_area_west[m2]": ["PVT_FP_walls_west_m2"],
-        "PVT_FP_electricity_west[kWh]": ["PVT_FP_walls_west_E_kWh"],
-        "PVT_FP_heat_west[kWh]": ["PVT_FP_walls_west_Q_kWh"],
-        "SC_ET_potential_area_total[m2]": ["area_SC_m2"],
-        "SC_ET_heat_total[kWh]": ["Q_SC_gen_kWh"],
-        "SC_ET_potential_area_roof[m2]": ["SC_ET_roofs_top_m2"],
-        "SC_ET_heat_roof[kWh]": ["SC_ET_roofs_top_Q_kWh"],
-        "SC_ET_potential_area_north[m2]": ["SC_ET_walls_north_m2"],
-        "SC_ET_heat_north[kWh]": ["SC_ET_walls_north_Q_kWh"],
-        "SC_ET_potential_area_south[m2]": ["SC_ET_walls_south_m2"],
-        "SC_ET_heat_south[kWh]": ["SC_ET_walls_south_Q_kWh"],
-        "SC_ET_potential_area_east[m2]": ["SC_ET_walls_east_m2"],
-        "SC_ET_heat_east[kWh]": ["SC_ET_walls_east_Q_kWh"],
-        "SC_ET_potential_area_west[m2]": ["SC_ET_walls_west_m2"],
-        "SC_ET_heat_west[kWh]": ["SC_ET_walls_west_Q_kWh"],
-        "SC_FP_potential_area_total[m2]": ["area_SC_m2"],
-        "SC_FP_heat_total[kWh]": ["Q_FP_gen_kWh"],
-        "SC_FP_potential_area_roof[m2]": ["SC_FP_roofs_top_m2"],
-        "SC_FP_heat_roof[kWh]": ["SC_FP_roofs_top_Q_kWh"],
-        "SC_FP_potential_area_north[m2]": ["SC_FP_walls_north_m2"],
-        "SC_FP_heat_north[kWh]": ["SC_FP_walls_north_Q_kWh"],
-        "SC_FP_potential_area_south[m2]": ["SC_FP_walls_south_m2"],
-        "SC_FP_heat_south[kWh]": ["SC_FP_walls_south_Q_kWh"],
-        "SC_FP_potential_area_east[m2]": ["SC_FP_walls_east_m2"],
-        "SC_FP_heat_east[kWh]": ["SC_FP_walls_east_Q_kWh"],
-        "SC_FP_potential_area_west[m2]": ["SC_FP_walls_west_m2"],
-        "SC_FP_heat_west[kWh]": ["SC_FP_walls_west_Q_kWh"],
-        "DH_plant_thermal_load[kWh]": ["thermal_load_kW"],
-        "DH_electricity_consumption_for_pressure_loss[kWh]": ["pressure_loss_total_kW"],
-        "DC_plant_thermal_load[kWh]": ["thermal_load_kW"],
-        "DC_electricity_consumption_for_pressure_loss[kWh]": ["pressure_loss_total_kW"],
-    } | {
-        name+"[kgCO2e]": [name+"_kgCO2e"]
-        for name in emission_context["hourly_colnames"]
-    } | {
-        name+"[kgCO2e]": [name+"_kgCO2e"]
-        for name in emission_context["yearly_colnames"]
-    } | {
-        "heat_rejection[kWh]": ["heat_rejection_kWh"]
-        for name in emission_context["yearly_colnames"]
-    }
+    mapping_dict: dict[str, list[str]] = {}
+    for feature in FEATURES.values():
+        for metric, cea_cols in feature.all_metric_columns().items():
+            mapping_dict[metric] = list(cea_cols)
 
     # Reverse the mapping if direction is "columns_to_metrics"
     if direction == "columns_to_metrics":
@@ -1013,7 +1102,7 @@ def aggregate_or_combine_dataframes(bool_use_acronym, list_dataframes_uncleaned)
             if 'people' in col:
                 # Average "people" columns and round to integer
                 aggregated_df[col] = (aggregated_df[col] / len(list_dataframes)).round().astype(int)
-            elif '_m2' in col or '[m2]' in col:
+            elif _is_area_column(col):
                 # Area columns are already summed, keep as is
                 pass
             else:
@@ -1068,6 +1157,12 @@ def slice_hourly_results_for_custom_time_period(hour_start, hour_end, df):
     return sliced_df
 
 
+def _is_area_column(col: str, *, suffix_only: bool = False) -> bool:
+    if suffix_only:
+        return col.endswith('_m2') or col.endswith('[m2]')
+    return '_m2' in col or '[m2]' in col
+
+
 def exec_read_and_slice(hour_start, hour_end, locator, list_metrics, list_buildings, network_name=''):
     """Locate, read, and hour-slice the CEA result files for `list_metrics`, or (for the
     `architecture` feature) compute per-building areas from zone geometry + architecture
@@ -1076,60 +1171,11 @@ def exec_read_and_slice(hour_start, hour_end, locator, list_metrics, list_buildi
     :return: (list_list_useful_cea_results, list_appendix) -- per-source-file result
         DataFrames and their matching appendix labels (e.g. network name).
     """
-    # map the CEA Feature for the selected metrics
     cea_feature = map_metrics_cea_features(list_metrics)
-
-    # locate the path(s) to the results of the CEA Feature
-    list_paths, list_appendix = get_results_path(locator, cea_feature, list_buildings, network_name)
-
-    # get the relevant CEA column names based on selected metrics
-    list_cea_column_names = map_metrics_and_cea_columns(list_metrics, direction="metrics_to_columns")
-
-    list_list_useful_cea_results = []
-    # check if list_paths is nested, for example, for PV, the lists can be nested as there are different types of PV
-    if not check_list_nesting(list_paths):
-        # get the useful CEA results for the user-selected metrics and hours
-        list_useful_cea_results = load_cea_results_from_csv_files(hour_start, hour_end, list_paths, list_cea_column_names)
-        list_list_useful_cea_results.append(list_useful_cea_results)
-    else:
-        for sublist_paths in list_paths:
-            list_useful_cea_results = load_cea_results_from_csv_files(hour_start, hour_end, sublist_paths, list_cea_column_names)
-            list_list_useful_cea_results.append(list_useful_cea_results)
-    
-    # Special handling for architecture feature
-    if cea_feature == 'architecture':
-        # Load source data
-        zone_raw = gpd.read_file(locator.get_zone_geometry())
-        # Handle both 'Name' and 'name' column naming conventions
-        if 'Name' in zone_raw.columns:
-            name_col = 'Name'
-        elif 'name' in zone_raw.columns:
-            name_col = 'name'
-        else:
-            raise KeyError(f"Zone geometry must have either 'Name' or 'name' column. Available columns: {zone_raw.columns.tolist()}")
-        zone_df = zone_raw.set_index(name_col)
-        # Normalise to 'name' regardless of which casing the source used: calc_useful_areas
-        # merges index-to-index and inherits this name, and the reset_index() below turns it
-        # back into a column that filter_cea_results_by_buildings and the later merge both
-        # require to be lowercase 'name'.
-        zone_df.index.name = 'name'
-
-        architecture_df = pd.read_csv(locator.get_building_architecture()).set_index('name')
-
-        # Generate architecture data using calc_useful_areas
-        result_df = calc_useful_areas(zone_df, architecture_df)
-
-        # Extract only the columns needed for architecture metrics
-        architecture_data = result_df[['Af', 'footprint', 'GFA_m2', 'Aocc']].rename(columns={
-            'Af': 'Af_m2',
-            'footprint': 'Aroof_m2',  # Assuming footprint corresponds to roof area
-            'Aocc': 'Aocc_m2'
-        }).reset_index()
-
-        list_list_useful_cea_results.append([architecture_data])
-        list_appendix.append('architecture')
-
-    return list_list_useful_cea_results, list_appendix
+    feature = FEATURES.get(cea_feature)
+    if feature is None:
+        return [[]], []
+    return feature.load_and_slice(hour_start, hour_end, locator, list_metrics, list_buildings, network_name=network_name)
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -1159,9 +1205,9 @@ def aggregate_solar_data_properly_temporal(df, groupby_cols=None):
         grouped = df.groupby(groupby_cols, observed=True)
         
         # Separate area columns from energy columns
-        area_cols = [col for col in df.columns if col.endswith('_m2') or col.endswith('[m2]')]
-        energy_cols = [col for col in df.select_dtypes(include=[int, float]).columns 
-                      if not col.endswith('_m2') and not col.endswith('[m2]') and col not in ([groupby_cols] if isinstance(groupby_cols, str) else groupby_cols if isinstance(groupby_cols, list) else [])]
+        area_cols = [col for col in df.columns if _is_area_column(col, suffix_only=True)]
+        energy_cols = [col for col in df.select_dtypes(include=[int, float]).columns
+                      if not _is_area_column(col, suffix_only=True) and col not in ([groupby_cols] if isinstance(groupby_cols, str) else groupby_cols if isinstance(groupby_cols, list) else [])]
         
         result = pd.DataFrame()
         
@@ -1187,8 +1233,8 @@ def aggregate_solar_data_properly_temporal(df, groupby_cols=None):
         return result
     else:
         # Simple aggregation without grouping (annual aggregation)
-        area_cols = [col for col in df.columns if col.endswith('_m2') or col.endswith('[m2]')]
-        energy_cols = [col for col in df.select_dtypes(include=[int, float]).columns if not col.endswith('_m2') and not col.endswith('[m2]')]
+        area_cols = [col for col in df.columns if _is_area_column(col, suffix_only=True)]
+        energy_cols = [col for col in df.select_dtypes(include=[int, float]).columns if not _is_area_column(col, suffix_only=True)]
         
         result = pd.Series(dtype=float)
         
@@ -1252,7 +1298,7 @@ def exec_aggregate_building_lifecycle_emissions(locator, hour_start, hour_end, s
         # After combining all dataframes, sum all rows for each building
         if aggregated_df is not None and not aggregated_df.empty and 'name' in aggregated_df.columns:
             # Get numeric columns to sum
-            numeric_cols = [col for col in aggregated_df.columns if col not in ['name', 'date']]
+            numeric_cols = [col for col in aggregated_df.columns if col not in ['name', 'date', 'period']]
             # Group by building name and sum all numeric columns
             aggregated_df = aggregated_df.groupby('name', as_index=False)[numeric_cols].sum()
 
@@ -1345,21 +1391,19 @@ def exec_aggregate_building(locator, hour_start, hour_end, summary_folder, list_
                 annually_rows.append(row_sum)
 
         # Create DataFrames for each time period
+        feature = FEATURES.get(appendix)
+        entity_names = (
+            feature.entity_names(locator, list_buildings, network_name=network_name)
+            if feature is not None
+            else list_buildings
+        )
+        num_entities_per_period = len(entity_names)
+
         if annually_rows:
             hourly_annually_df = pd.DataFrame(annually_rows)
             if not hourly_annually_df.empty:
                 # Add coverage ratios, hours fall into the selected hours divided by the nominal hours of the period
                 hourly_annually_df = add_nominal_actual_and_coverage(hourly_annually_df)
-
-                # For heat_rejection, use entity names from the data files instead of zone buildings
-                if appendix == 'heat_rejection':
-                    # Get entity names from heat_rejection_buildings.csv
-                    heat_buildings_df = pd.read_csv(locator.get_heat_rejection_buildings(network_name=network_name))
-                    entity_names = heat_buildings_df['name'].tolist()
-                    num_entities_per_period = len(entity_names)
-                else:
-                    entity_names = list_buildings
-                    num_entities_per_period = len(list_buildings)
 
                 if len(hourly_annually_df) / len(hourly_annually_df['period'].unique().tolist()) == num_entities_per_period:
                     hourly_annually_df.insert(0, 'name', entity_names)
@@ -1374,16 +1418,6 @@ def exec_aggregate_building(locator, hour_start, hour_end, summary_folder, list_
         if monthly_rows:
             monthly_df = pd.DataFrame(monthly_rows)
             if not monthly_df.empty:
-                # For heat_rejection, use entity names from the data files instead of zone buildings
-                if appendix == 'heat_rejection':
-                    # Get entity names from heat_rejection_buildings.csv
-                    heat_buildings_df = pd.read_csv(locator.get_heat_rejection_buildings(network_name=network_name))
-                    entity_names = heat_buildings_df['name'].tolist()
-                    num_entities_per_period = len(entity_names)
-                else:
-                    entity_names = list_buildings
-                    num_entities_per_period = len(list_buildings)
-
                 if len(monthly_df) / len(monthly_df['period'].unique().tolist()) == num_entities_per_period:
                     monthly_df = monthly_df[~(monthly_df['hour_start'].isnull() & monthly_df['hour_end'].isnull())]  # Remove rows with both hour_start and hour_end empty
                     # Add coverage ratios, hours fall into the selected hours divided by the nominal hours of the period
@@ -1406,16 +1440,6 @@ def exec_aggregate_building(locator, hour_start, hour_end, summary_folder, list_
 
                 # Add coverage ratios, hours fall into the selected hours divided by the nominal hours of the period
                 seasonally_df = add_nominal_actual_and_coverage(seasonally_df)
-
-                # For heat_rejection, use entity names from the data files instead of zone buildings
-                if appendix == 'heat_rejection':
-                    # Get entity names from heat_rejection_buildings.csv
-                    heat_buildings_df = pd.read_csv(locator.get_heat_rejection_buildings(network_name=network_name))
-                    entity_names = heat_buildings_df['name'].tolist()
-                    num_entities_per_period = len(entity_names)
-                else:
-                    entity_names = list_buildings
-                    num_entities_per_period = len(list_buildings)
 
                 list_buildings_repeated = [item for item in entity_names for _ in range(len(seasonally_df['period'].unique()))]
                 if len(seasonally_df) / len(seasonally_df['period'].unique().tolist()) == num_entities_per_period:
@@ -1594,7 +1618,7 @@ def exec_aggregate_time_period(bool_use_acronym, list_list_useful_cea_results, l
 
             if 'people' in col:
                 aggregated_col = df.groupby('period', observed=True)[col].mean().round().astype(int)
-            elif '_m2' in col or '[m2]' in col:
+            elif _is_area_column(col):
                 # Area columns should remain constant across time periods (use first value)
                 aggregated_col = df.groupby('period', observed=True)[col].first()
             else:
@@ -2277,20 +2301,20 @@ def calc_ubem_analytics_normalised(locator, hour_start, hour_end, cea_feature, s
 # ----------------------------------------------------------------------------------------------------------------------
 # Prepare the lists of metrics
 
-list_metrics_building_energy_demand = ['enduse_electricity_demand[kWh]','enduse_cooling_demand[kWh]','enduse_space_cooling_demand[kWh]','enduse_heating_demand[kWh]','enduse_space_heating_demand[kWh]','enduse_dhw_demand[kWh]']
-list_metrics_solar_irradiation = ['irradiation_roof[kWh]', 'irradiation_window_north[kWh]', 'irradiation_wall_north[kWh]', 'irradiation_window_south[kWh]', 'irradiation_wall_south[kWh]', 'irradiation_window_east[kWh]', 'irradiation_wall_east[kWh]', 'irradiation_window_west[kWh]', 'irradiation_wall_west[kWh]']
-list_metrics_photovoltaic_panels = ['PV_potential_area_total[m2]', 'PV_electricity_total[kWh]', 'PV_potential_area_roof[m2]', 'PV_electricity_roof[kWh]', 'PV_potential_area_north[m2]', 'PV_electricity_north[kWh]', 'PV_potential_area_south[m2]', 'PV_electricity_south[kWh]', 'PV_potential_area_east[m2]', 'PV_electricity_east[kWh]', 'PV_potential_area_west[m2]', 'PV_electricity_west[kWh]']
-list_metrics_photovoltaic_thermal_panels_et = ['PVT_ET_potential_area_total[m2]', 'PVT_ET_electricity_total[kWh]', 'PVT_ET_heat_total[kWh]', 'PVT_ET_potential_area_roof[m2]', 'PVT_ET_electricity_roof[kWh]', 'PVT_ET_heat_roof[kWh]', 'PVT_ET_potential_area_north[m2]', 'PVT_ET_electricity_north[kWh]', 'PVT_ET_heat_north[kWh]', 'PVT_ET_potential_area_south[m2]', 'PVT_ET_electricity_south[kWh]', 'PVT_ET_heat_south[kWh]', 'PVT_ET_potential_area_east[m2]', 'PVT_ET_electricity_east[kWh]', 'PVT_ET_heat_east[kWh]', 'PVT_ET_potential_area_west[m2]', 'PVT_ET_electricity_west[kWh]', 'PVT_ET_heat_west[kWh]']
-list_metrics_photovoltaic_thermal_panels_fp = ['PVT_FP_potential_area_total[m2]', 'PVT_FP_electricity_total[kWh]', 'PVT_FP_heat_total[kWh]', 'PVT_FP_potential_area_roof[m2]', 'PVT_FP_electricity_roof[kWh]', 'PVT_FP_heat_roof[kWh]', 'PVT_FP_potential_area_north[m2]', 'PVT_FP_electricity_north[kWh]', 'PVT_FP_heat_north[kWh]', 'PVT_FP_potential_area_south[m2]', 'PVT_FP_electricity_south[kWh]', 'PVT_FP_heat_south[kWh]', 'PVT_FP_potential_area_east[m2]', 'PVT_FP_electricity_east[kWh]', 'PVT_FP_heat_east[kWh]', 'PVT_FP_potential_area_west[m2]', 'PVT_FP_electricity_west[kWh]', 'PVT_FP_heat_west[kWh]']
-list_metrics_solar_collectors_et = ['SC_ET_potential_area_total[m2]', 'SC_ET_heat_total[kWh]', 'SC_ET_potential_area_roof[m2]', 'SC_ET_heat_roof[kWh]', 'SC_ET_potential_area_north[m2]', 'SC_ET_heat_north[kWh]', 'SC_ET_potential_area_south[m2]', 'SC_ET_heat_south[kWh]', 'SC_ET_potential_area_east[m2]', 'SC_ET_heat_east[kWh]', 'SC_ET_potential_area_west[m2]', 'SC_ET_heat_west[kWh]']
-list_metrics_solar_collectors_fp = ['SC_FP_potential_area_total[m2]','SC_FP_heat_total[kWh]','SC_FP_potential_area_roof[m2]','SC_FP_heat_roof[kWh]','SC_FP_potential_area_north[m2]','SC_FP_heat_north[kWh]','SC_FP_potential_area_south[m2]','SC_FP_heat_south[kWh]','SC_FP_potential_area_east[m2]','SC_FP_heat_east[kWh]','SC_FP_potential_area_west[m2]','SC_FP_heat_west[kWh]']
-list_metrics_district_heating = ['DH_plant_thermal_load[kWh]','DH_electricity_consumption_for_pressure_loss[kWh]']
-list_metrics_district_cooling = ['DC_plant_thermal_load[kWh]','DC_electricity_consumption_for_pressure_loss[kWh]']
+list_metrics_building_energy_demand = FEATURES['demand'].summary_metrics()
+list_metrics_solar_irradiation = FEATURES['solar_irradiation'].summary_metrics()
+list_metrics_photovoltaic_panels = FEATURES['pv'].summary_metrics()
+list_metrics_photovoltaic_thermal_panels_et = FEATURES['pvt_ET'].summary_metrics()
+list_metrics_photovoltaic_thermal_panels_fp = FEATURES['pvt_FP'].summary_metrics()
+list_metrics_solar_collectors_et = FEATURES['sc_ET'].summary_metrics()
+list_metrics_solar_collectors_fp = FEATURES['sc_FP'].summary_metrics()
+list_metrics_district_heating = FEATURES['dh'].summary_metrics()
+list_metrics_district_cooling = FEATURES['dc'].summary_metrics()
 
-list_metrics_architecture = ['conditioned_floor_area[m2]','roof_area[m2]','gross_floor_area[m2]','occupied_floor_area[m2]']
+list_metrics_architecture = FEATURES['architecture'].summary_metrics()
 list_metrics_lifecycle_emissions = []  # populated via get_emission_context()["list_metrics_lifecycle_emissions"]
 list_metrics_operational_emissions = []  # populated via get_emission_context()["list_metrics_operational_emissions"]
-list_metrics_heat_rejection = ['heat_rejection[kWh]']
+list_metrics_heat_rejection = FEATURES['heat_rejection'].summary_metrics()
 
 # Solar potential families, in summary order.
 list_list_metrics_solar_potentials = [
@@ -2304,21 +2328,27 @@ list_list_metrics_solar_potentials = [
 
 def _get_solar_potential_metric_lists(locator, list_buildings):
     """The solar potential families (PV, PVT, SC) with a result file for at least one building."""
-    return [list_metrics for list_metrics in list_list_metrics_solar_potentials
-            if get_results_path(locator, map_metrics_cea_features(list_metrics), list_buildings)[0]]
+    return [
+        f.summary_metrics()
+        for f in FEATURES.values()
+        if isinstance(f, SolarPotentialFeature) and f.available(locator, list_buildings)
+    ]
+
+
+def _select_config_metric_lists(config, locator, list_buildings):
+    """Metric lists enabled by ``config.result_summary`` flags (solar families filtered to existing results)."""
+    selected = []
+    for f in FEATURES.values():
+        if not f.config_flag or not getattr(config.result_summary, f.config_flag, False):
+            continue
+        if isinstance(f, SolarPotentialFeature) and not f.available(locator, list_buildings):
+            continue
+        selected.append(f.summary_metrics())
+    return selected
 
 
 def get_list_list_metrics_with_date(config, locator, list_buildings):
-    list_list_metrics_with_date = []
-    if config.result_summary.building_energy_demand:
-        list_list_metrics_with_date.append(list_metrics_building_energy_demand)
-    if config.result_summary.solar_irradiation:
-        list_list_metrics_with_date.append(list_metrics_solar_irradiation)
-    if config.result_summary.solar_energy_potentials:
-        list_list_metrics_with_date.extend(_get_solar_potential_metric_lists(locator, list_buildings))
-
-    # Network metrics are handled separately per network in process_building_summary
-    return list_list_metrics_with_date
+    return _select_config_metric_lists(config, locator, list_buildings)
 
 
 def get_network_metric_lists(config):
@@ -2327,92 +2357,45 @@ def get_network_metric_lists(config):
     if not network_names:
         return []
     locator = cea.inputlocator.InputLocator(scenario=config.scenario)
-    result = []
-    for net_name in network_names:
-        dh_path = locator.get_thermal_network_plant_heat_requirement_file('DH', net_name)
-        if os.path.exists(dh_path):
-            result.append((net_name, list_metrics_district_heating))
-        dc_path = locator.get_thermal_network_plant_heat_requirement_file('DC', net_name)
-        if os.path.exists(dc_path):
-            result.append((net_name, list_metrics_district_cooling))
-    return result
+    network_features = [f for f in FEATURES.values() if isinstance(f, NetworkFeature)]
+    return [
+        (net_name, f.summary_metrics())
+        for net_name in network_names
+        for f in network_features
+        if f.available(locator, [], network_name=net_name)
+    ]
 
 
 def get_list_list_metrics_with_date_plot(list_cea_feature_to_plot):
-    emission_context = get_emission_context()
-    list_list_metrics_with_date = []
-    if 'demand' in list_cea_feature_to_plot:
-        list_list_metrics_with_date.append(list_metrics_building_energy_demand)
-    if 'solar_irradiation' in list_cea_feature_to_plot:
-        list_list_metrics_with_date.append(list_metrics_solar_irradiation)
-    if 'pv' in list_cea_feature_to_plot:
-        list_list_metrics_with_date.append(list_metrics_photovoltaic_panels)
-    if 'pvt' in list_cea_feature_to_plot:
-        list_list_metrics_with_date.append(list_metrics_photovoltaic_thermal_panels_et)
-        list_list_metrics_with_date.append(list_metrics_photovoltaic_thermal_panels_fp)
-    if 'sc' in list_cea_feature_to_plot:
-        list_list_metrics_with_date.append(list_metrics_solar_collectors_et)
-        list_list_metrics_with_date.append(list_metrics_solar_collectors_fp)
-    if 'dh' in list_cea_feature_to_plot:
-        list_list_metrics_with_date.append(list_metrics_district_heating)
-    if 'dc' in list_cea_feature_to_plot:
-        list_list_metrics_with_date.append(list_metrics_district_cooling)
-    if 'operational_emissions' in list_cea_feature_to_plot:
-        list_list_metrics_with_date.append(emission_context["list_metrics_operational_emissions"])
-    if 'heat_rejection' in list_cea_feature_to_plot:
-        list_list_metrics_with_date.append(list_metrics_heat_rejection)
-    return list_list_metrics_with_date
+    return [
+        f.summary_metrics()
+        for f in FEATURES.values()
+        if f.has_date and f.plot_selector is not None and f.plot_selector in list_cea_feature_to_plot
+    ]
 
 
 def get_list_list_metrics_without_date(config):
-    list_list_metrics_without_date = []
-    return list_list_metrics_without_date
+    return []
 
 
 def get_list_list_metrics_without_date_plot(list_cea_feature_to_plot):
-    emission_context = get_emission_context()
-    list_list_metrics_without_date = []
-    if 'lifecycle_emissions' in list_cea_feature_to_plot:
-        list_list_metrics_without_date.append(emission_context["list_metrics_lifecycle_emissions"])
-
-    return list_list_metrics_without_date
+    return [
+        f.summary_metrics()
+        for f in FEATURES.values()
+        if not f.has_date and f.plot_selector is not None and f.plot_selector in list_cea_feature_to_plot
+    ]
 
 
 def get_list_list_metrics_building(config, locator, list_buildings):
-    list_list_metrics_building = []
-    if config.result_summary.building_energy_demand:
-        list_list_metrics_building.append(list_metrics_building_energy_demand)
-    if config.result_summary.solar_irradiation:
-        list_list_metrics_building.append(list_metrics_solar_irradiation)
-    if config.result_summary.solar_energy_potentials:
-        list_list_metrics_building.extend(_get_solar_potential_metric_lists(locator, list_buildings))
-
-    return list_list_metrics_building
+    return _select_config_metric_lists(config, locator, list_buildings)
 
 
 def get_list_list_metrics_building_plot(list_cea_feature_to_plot):
-    emission_context = get_emission_context()
-    list_list_metrics_building = []
-    if 'demand' in list_cea_feature_to_plot:
-        list_list_metrics_building.append(list_metrics_building_energy_demand)
-    if 'solar_irradiation' in list_cea_feature_to_plot:
-        list_list_metrics_building.append(list_metrics_solar_irradiation)
-    if 'pv' in list_cea_feature_to_plot:
-        list_list_metrics_building.append(list_metrics_photovoltaic_panels)
-    if 'pvt' in list_cea_feature_to_plot:
-        list_list_metrics_building.append(list_metrics_photovoltaic_thermal_panels_et)
-        list_list_metrics_building.append(list_metrics_photovoltaic_thermal_panels_fp)
-    if 'sc' in list_cea_feature_to_plot:
-        list_list_metrics_building.append(list_metrics_solar_collectors_et)
-        list_list_metrics_building.append(list_metrics_solar_collectors_fp)
-    if 'operational_emissions' in list_cea_feature_to_plot:
-        list_list_metrics_building.append(emission_context["list_metrics_operational_emissions"])
-    if 'lifecycle_emissions' in list_cea_feature_to_plot:
-        list_list_metrics_building.append(emission_context["list_metrics_lifecycle_emissions"])
-    if 'heat_rejection' in list_cea_feature_to_plot:
-        list_list_metrics_building.append(list_metrics_heat_rejection)
-
-    return list_list_metrics_building
+    return [
+        f.summary_metrics()
+        for f in FEATURES.values()
+        if f.supports_building_plot and f.plot_selector is not None and f.plot_selector in list_cea_feature_to_plot
+    ]
 
 
 def copy_costs_to_summary(locator, summary_folder, list_buildings, network_name=None):
@@ -2601,20 +2584,14 @@ def replace_hyphens_with_underscores(string_list):
 
 # ── What-if feature export ────────────────────────────────────────────────────
 
-def _whatif_result_files(locator):
-    """Per what-if feature, the locator method of the file that proves it has results."""
-    return {
-        'final energy': locator.get_final_energy_buildings_file,
-        'emissions': locator.get_emissions_whatif_buildings_file,
-        'heat rejection': locator.get_heat_rejection_whatif_buildings_file,
-        'costs': locator.get_costs_whatif_buildings_file,
-    }
+@dataclass(frozen=True)
+class WhatIfExporter:
+    """Descriptor for one what-if feature exporter."""
 
-
-def _whatifs_with_results(config, locator, feature):
-    """The selected what-ifs that have `feature`'s results; the others are skipped."""
-    result_file = _whatif_result_files(locator)[feature]
-    return [name for name in config.result_summary.what_if_name or [] if os.path.exists(result_file(name))]
+    label: str
+    error_prefix: str
+    result_file_method: str
+    export: Callable
 
 
 def _export_whatif_features(config, locator, summary_folder, list_buildings, errors_encountered):
@@ -2625,68 +2602,40 @@ def _export_whatif_features(config, locator, summary_folder, list_buildings, err
     hour_start, hour_end = get_hours_start_end(config)
     list_selected_time_period = config.result_summary.aggregate_by_time_period
     bool_aggregate_by_building = config.result_summary.aggregate_by_building
+    result_files = _whatif_result_files(locator)
 
     for whatif_name in config.result_summary.what_if_name or []:
-        skipped = [feature for feature, result_file in _whatif_result_files(locator).items()
+        skipped = [feature for feature, result_file in result_files.items()
                    if not os.path.exists(result_file(whatif_name))]
         if skipped:
             print(f"What-if '{whatif_name}': no {', '.join(skipped)} results, skipped.")
 
-    # ── Final energy ──────────────────────────────────────────────────────────
-    whatif_final_energy = _whatifs_with_results(config, locator, 'final energy')
-    for whatif_name in whatif_final_energy:
-        try:
-            _export_whatif_final_energy(locator, summary_folder, whatif_name, list_buildings,
-                                       include_entities, bool_aggregate_by_building,
-                                       list_selected_time_period, hour_start, hour_end)
-        except Exception as e:
-            error_msg = f"What-if final-energy ({whatif_name}): {e}"
-            errors_encountered.append(error_msg)
-            print(f"Warning: {error_msg}")
+    for exporter in WHATIF_EXPORTERS:
+        for whatif_name in _whatifs_with_results(config, locator, exporter.label):
+            try:
+                exporter.export(
+                    locator, summary_folder, whatif_name, list_buildings, include_entities,
+                    bool_aggregate_by_building, list_selected_time_period, hour_start, hour_end,
+                )
+            except Exception as e:
+                error_msg = f"{exporter.error_prefix} ({whatif_name}): {e}"
+                errors_encountered.append(error_msg)
+                print(f"Warning: {error_msg}")
 
-    # ── Lifecycle emissions ───────────────────────────────────────────────────
-    whatif_emissions = _whatifs_with_results(config, locator, 'emissions')
-    for whatif_name in whatif_emissions:
-        try:
-            _export_whatif_lifecycle_emissions(locator, summary_folder, whatif_name, list_buildings,
-                                              include_entities, hour_start, hour_end)
-        except Exception as e:
-            error_msg = f"What-if lifecycle-emissions ({whatif_name}): {e}"
-            errors_encountered.append(error_msg)
-            print(f"Warning: {error_msg}")
 
-    # ── Operational emissions ─────────────────────────────────────────────────
-    for whatif_name in whatif_emissions:
-        try:
-            _export_whatif_operational_emissions(locator, summary_folder, whatif_name, list_buildings,
-                                                include_entities, bool_aggregate_by_building,
-                                                list_selected_time_period, hour_start, hour_end)
-        except Exception as e:
-            error_msg = f"What-if operational-emissions ({whatif_name}): {e}"
-            errors_encountered.append(error_msg)
-            print(f"Warning: {error_msg}")
+def _whatif_result_files(locator):
+    """Per what-if feature, the locator method of the file that proves it has results."""
+    result_files = {}
+    for exporter in WHATIF_EXPORTERS:
+        if exporter.label not in result_files:
+            result_files[exporter.label] = getattr(locator, exporter.result_file_method)
+    return result_files
 
-    # ── Heat rejection ────────────────────────────────────────────────────────
-    whatif_heat = _whatifs_with_results(config, locator, 'heat rejection')
-    for whatif_name in whatif_heat:
-        try:
-            _export_whatif_heat_rejection(locator, summary_folder, whatif_name, list_buildings,
-                                         include_entities, bool_aggregate_by_building,
-                                         list_selected_time_period, hour_start, hour_end)
-        except Exception as e:
-            error_msg = f"What-if heat-rejection ({whatif_name}): {e}"
-            errors_encountered.append(error_msg)
-            print(f"Warning: {error_msg}")
 
-    # ── Costs ─────────────────────────────────────────────────────────────────
-    whatif_costs = _whatifs_with_results(config, locator, 'costs')
-    for whatif_name in whatif_costs:
-        try:
-            _export_whatif_costs(locator, summary_folder, whatif_name, list_buildings, include_entities)
-        except Exception as e:
-            error_msg = f"What-if costs ({whatif_name}): {e}"
-            errors_encountered.append(error_msg)
-            print(f"Warning: {error_msg}")
+def _whatifs_with_results(config, locator, feature):
+    """The selected what-ifs that have `feature`'s results; the others are skipped."""
+    result_file = _whatif_result_files(locator)[feature]
+    return [name for name in config.result_summary.what_if_name or [] if os.path.exists(result_file(name))]
 
 
 def _export_whatif_final_energy(locator, summary_folder, whatif_name, buildings, include_entities,
@@ -2950,6 +2899,44 @@ def _export_whatif_costs(locator, summary_folder, whatif_name, buildings, includ
             cdf.to_csv(out_path, index=False, float_format='%.3f')
 
 
+WHATIF_EXPORTERS: tuple[WhatIfExporter, ...] = (
+    WhatIfExporter(
+        label='final energy',
+        error_prefix='What-if final-energy',
+        result_file_method='get_final_energy_buildings_file',
+        export=_export_whatif_final_energy,
+    ),
+    WhatIfExporter(
+        label='emissions',
+        error_prefix='What-if lifecycle-emissions',
+        result_file_method='get_emissions_whatif_buildings_file',
+        export=lambda loc, folder, wn, blds, inc, _agg, _periods, hs, he: (
+            _export_whatif_lifecycle_emissions(loc, folder, wn, blds, inc, hs, he)
+        ),
+    ),
+    WhatIfExporter(
+        label='emissions',
+        error_prefix='What-if operational-emissions',
+        result_file_method='get_emissions_whatif_buildings_file',
+        export=_export_whatif_operational_emissions,
+    ),
+    WhatIfExporter(
+        label='heat rejection',
+        error_prefix='What-if heat-rejection',
+        result_file_method='get_heat_rejection_whatif_buildings_file',
+        export=_export_whatif_heat_rejection,
+    ),
+    WhatIfExporter(
+        label='costs',
+        error_prefix='What-if costs',
+        result_file_method='get_costs_whatif_buildings_file',
+        export=lambda loc, folder, wn, blds, inc, _agg, _periods, _hs, _he: (
+            _export_whatif_costs(loc, folder, wn, blds, inc)
+        ),
+    ),
+)
+
+
 def process_building_summary(config, locator,
                              hour_start, hour_end, list_buildings,
                              integer_year_start, integer_year_end, list_standard,
@@ -3080,8 +3067,9 @@ def process_building_summary(config, locator,
         for list_metrics in list_list_metrics_building:
             try:
                 list_list_useful_cea_results, list_appendix = exec_read_and_slice(hour_start, hour_end, locator, list_metrics, list_buildings, network_name=network_name)
-                if list_appendix == ['lifecycle_emissions']:
-                    exec_aggregate_building_lifecycle_emissions(locator, hour_start, hour_end, summary_folder, list_metrics, bool_use_acronym, list_list_useful_cea_results, list_buildings, list_appendix, list_selected_time_period, plot=plot)
+                feature = FEATURES.get(map_metrics_cea_features(list_metrics))
+                if feature is not None:
+                    feature.aggregate_building(locator, hour_start, hour_end, summary_folder, list_metrics, bool_use_acronym, list_list_useful_cea_results, list_buildings, list_appendix, list_selected_time_period, plot=plot, network_name=network_name)
                 else:
                     exec_aggregate_building(locator, hour_start, hour_end, summary_folder, list_metrics, bool_use_acronym, list_list_useful_cea_results, list_buildings, list_appendix, list_selected_time_period, plot=plot, network_name=network_name)
             except Exception as e:
