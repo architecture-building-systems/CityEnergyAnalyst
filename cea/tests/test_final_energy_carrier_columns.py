@@ -220,3 +220,83 @@ def test_reports_total_counts_plant_supplied_heat_once(tmp_path):
     assert kpis["TOTAL_MWh"] == pytest.approx(45.0)  # the district file, not 36 + 39 = 75
     assert (kpis["DH_MWh"], kpis["NATURALGAS_MWh"], kpis["GRID_MWh"]) == (30.0, 36.0, 9.0)
     assert "Qhs_sys_MWh" not in kpis and "COAL_MWh" not in kpis
+
+
+# ── Solar DHW fraction ──────────────────────────────────────────────────────
+
+
+def test_solar_dhw_kwh_isolates_delivered_sc_dhw_heat():
+    b_sc_dhw = pd.DataFrame({
+        "date": DATES,
+        "Qhs_sys_kWh": [0.0] * HOURS,
+        "Qww_sys_kWh": [10.0] * HOURS,
+        "Qcs_sys_kWh": [0.0] * HOURS,
+        "E_sys_kWh": [0.0] * HOURS,
+        "Qww_sys_SOLAR_kWh": [4.0] * HOURS,
+        "Qww_sys_SOLAR_dumped_kWh": [99.0] * HOURS,
+        "PVT_ET_roof_Q_kWh": [3.0] * HOURS,
+    })
+    b_other_sc = pd.DataFrame({
+        "date": DATES,
+        "Qhs_sys_kWh": [0.0] * HOURS,
+        "Qww_sys_kWh": [10.0] * HOURS,
+        "Qcs_sys_kWh": [0.0] * HOURS,
+        "E_sys_kWh": [0.0] * HOURS,
+        "SC_FP_wall_east_kWh": [5.0] * HOURS,
+    })
+    out = create_hourly_timeseries_aggregation({"B1": b_sc_dhw, "B2": b_other_sc}, {})
+
+    assert out["SOLAR_DHW_kWh"].tolist() == [4.0] * HOURS
+    assert out["SOLAR_kWh"].tolist() == [12.0] * HOURS  # 4 DHW + 3 PVT + 5 non-DHW SC
+    assert out["Qww_sys_kWh"].tolist() == [20.0] * HOURS
+
+
+def test_solar_dhw_kwh_defaults_to_zero_without_sc_dhw():
+    out = create_hourly_timeseries_aggregation({"B1000": _building_df()}, {})
+    assert out["SOLAR_DHW_kWh"].tolist() == [0.0] * HOURS
+
+
+def test_solar_dhw_fraction_kpi_value_and_unavailable_cases(tmp_path):
+    from cea.kpi.exceptions import KPINotAvailable
+
+    locator = InputLocator(str(tmp_path))
+    path = locator.get_final_energy_file("w1")
+    os.makedirs(os.path.dirname(path))
+
+    # Uses SOLAR_DHW_kWh (4/20 = 20%), NOT SOLAR_kWh (12/20 = 60%).
+    pd.DataFrame({
+        "date": DATES,
+        "SOLAR_kWh": [12.0] * HOURS,
+        "SOLAR_DHW_kWh": [4.0] * HOURS,
+        "Qww_sys_kWh": [20.0] * HOURS,
+    }).to_csv(path, index=False)
+    value = compute_kpi(
+        "final_energy.solar_dhw_fraction_pct",
+        locator.scenario,
+        locator_args_override={"whatif_name": "w1"},
+    ).value
+    assert value == pytest.approx(20.0)
+
+    # Zero DHW demand raises KPINotAvailable.
+    pd.DataFrame({
+        "date": DATES,
+        "SOLAR_DHW_kWh": [0.0] * HOURS,
+        "Qww_sys_kWh": [0.0] * HOURS,
+    }).to_csv(path, index=False)
+    with pytest.raises(KPINotAvailable):
+        compute_kpi(
+            "final_energy.solar_dhw_fraction_pct",
+            locator.scenario,
+            locator_args_override={"whatif_name": "w1"},
+        )
+
+    # Outdated final_energy.csv missing SOLAR_DHW_kWh asks to rerun final-energy.
+    pd.DataFrame({"date": DATES, "Qww_sys_kWh": [10.0] * HOURS}).to_csv(path, index=False)
+    with pytest.raises(KPINotAvailable) as exc_info:
+        compute_kpi(
+            "final_energy.solar_dhw_fraction_pct",
+            locator.scenario,
+            locator_args_override={"whatif_name": "w1"},
+        )
+    assert exc_info.value.upstream_tool == "LCA Part 1: Energy by Carrier"
+    assert "missing column 'SOLAR_DHW_kWh'" in exc_info.value.reason

@@ -18382,6 +18382,12 @@ get_final_energy_file:
         unit: '[kWh]'
         min: 0.0
         nullable: true
+      SOLAR_DHW_kWh:
+        description: Hourly net solar thermal energy delivered to domestic hot water (sum of Qww_sys_SOLAR_kWh across buildings; excludes PVT thermal, non-DHW SC generation, and dumped surplus)
+        type: float
+        unit: '[kWh]'
+        min: 0.0
+        nullable: true
       PV_kWh:
         description: Hourly solar electrical generation (from PV and PVT panels)
         type: float

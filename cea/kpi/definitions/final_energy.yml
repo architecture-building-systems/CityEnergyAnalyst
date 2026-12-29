@@ -169,6 +169,41 @@ kpis:
         op: sum
         of: { kind: column, name: SOLAR_MWh }
 
+  - id: final_energy.solar_dhw_fraction_pct
+    label: Solar DHW Fraction
+    category: energy-by-carrier
+    unit: '%'
+    better_direction: higher
+    info_note: |
+      Share of the district's annual domestic hot water (DHW) demand
+      covered by delivered solar thermal heat from solar collectors
+      (SC) under this what-if's deployment configuration. Excludes
+      PVT thermal heat, non-DHW SC generation, and dumped tank
+      surplus.
+
+      Solar fraction = Σ(SOLAR_DHW_kWh) ÷ Σ(Qww_sys_kWh) × 100
+        in [%]
+    source:
+      locator: get_final_energy_file
+      locator_args:
+        whatif_name: ""
+      parameters:
+        whatif_name:
+          label: What-if scenario
+          options_generator: whatif_names
+          default: ""
+          description: Which what-if folder to read final-energy outputs from.
+      formula:
+        kind: share_of
+        part:
+          kind: aggregate
+          op: sum
+          of: { kind: column, name: SOLAR_DHW_kWh }
+        whole:
+          kind: aggregate
+          op: sum
+          of: { kind: column, name: Qww_sys_kWh }
+
   # ── PV analytics ─────────────────────────────────────────────────
   # Read the district hourly file `final_energy.csv` (PV_kWh against
   # GRID_kWh, plants included) and compute with the Summary &
