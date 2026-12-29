@@ -82,6 +82,11 @@ def test_unavailable_without_the_whatif_or_without_pv(locator):
     no_pv = _value(locator, SELF_CONSUMPTION)
     assert (no_pv["available"], no_pv["reason"]) == (False, "no PV generation in this what-if")
 
+    _write_district(locator, [1.0] * 24, [0.0] * 24)
+    for kpi_id in (GENERATION_TO_LOAD, SELF_SUFFICIENCY):
+        no_load = _value(locator, kpi_id)
+        assert (no_load["available"], no_load["reason"]) == (False, "no grid electricity in this what-if")
+
 
 def test_an_outdated_district_file_asks_to_rerun_the_tool(locator):
     # Written before final-energy zero-filled every declared carrier: no PV_kWh column.
@@ -99,7 +104,7 @@ def test_an_outdated_district_file_asks_to_rerun_the_tool(locator):
 def test_registry_checks_the_node_reads_the_district_file():
     raw = registry.load_registry()[SELF_SUFFICIENCY].model_dump(mode="python")
     raw["source"]["locator"] = "get_final_energy_buildings_file"  # annual per-building file
-    with pytest.raises(KPIDefinitionError, match="column 'date'"):
+    with pytest.raises(KPIDefinitionError, match="column 'PV_kWh'"):
         registry._validate_one(KPIDefinition.model_validate(raw), schemas=registry._load_schemas(),
                                locator_methods=registry._locator_method_names())
 

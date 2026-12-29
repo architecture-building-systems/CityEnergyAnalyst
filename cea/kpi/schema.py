@@ -40,9 +40,12 @@ value.
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Dict, List, Literal, Optional, Union
+import math
+from typing import Annotated, Any, Callable, Dict, Iterable, List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from cea.kpi.exceptions import KPIDefinitionError, KPINotAvailable
 
 __author__ = "Zhongming Shi"
 __copyright__ = "Copyright 2026, UUEN PTE. LTD."
@@ -59,19 +62,100 @@ class _StrictBase(BaseModel):
 
 
 # ── Formula tree ────────────────────────────────────────────────────
+# Pandas is imported lazily inside evaluate / helpers so importing
+# ``cea.kpi.schema`` does not pull pandas into startup paths.
+
+_AGGREGATE_OPS: dict[str, Callable[[Any], float]] = {
+    "sum": lambda s: float(s.sum()),
+    "max": lambda s: float(s.max()),
+    "min": lambda s: float(s.min()),
+    "mean": lambda s: float(s.mean()),
+}
 
 
-class _ColumnNode(_StrictBase):
+def _read_column(df, name: str, *, kpi_id: str):
+    if name not in df.columns:
+        # `compute_kpi` checks every referenced column first (and
+        # names the tool to re-run); this is the backstop for
+        # callers of `evaluate` that skip that check.
+        raise KPINotAvailable(
+            kpi_id,
+            reason=f"source CSV is missing column '{name}'",
+        )
+    return df[name]
+
+
+def _as_scalar(value, kpi_id: str, where: str) -> float:
+    import pandas as pd
+
+    if isinstance(value, pd.Series):
+        # A Series reaching a scalar slot means the formula author
+        # forgot an aggregate node — flag it loudly so registry
+        # tests can catch it.
+        raise KPIDefinitionError(
+            f"{kpi_id}: {where} resolved to a Series; wrap it in an "
+            f"`aggregate` node so the result is a scalar"
+        )
+    return float(value)
+
+
+class _FormulaNode(_StrictBase):
+    """Base class for self-evaluating KPI formula nodes.
+
+    The column-listing method is named ``referenced_columns`` rather
+    than ``columns`` so it never collides with the pydantic ``columns``
+    field on :class:`_SumColumnsNode` and :class:`_MinColumnsNode`.
+    """
+
+    def evaluate(self, df, *, kpi_id: str):
+        raise NotImplementedError
+
+    def referenced_columns(self) -> Iterable[str]:
+        raise NotImplementedError
+
+
+class _ColumnNode(_FormulaNode):
     kind: Literal["column"]
     name: str  # column name, validated against schemas.yml at registry load
 
+    def evaluate(self, df, *, kpi_id: str):
+        return _read_column(df, self.name, kpi_id=kpi_id)
 
-class _SumColumnsNode(_StrictBase):
+    def referenced_columns(self) -> Iterable[str]:
+        yield self.name
+
+
+class _SumColumnsNode(_FormulaNode):
     kind: Literal["sum_columns"]
     columns: List[str] = Field(min_length=1)
 
+    def evaluate(self, df, *, kpi_id: str):
+        import pandas as pd
 
-class _AggregateNode(_StrictBase):
+        cols = [_read_column(df, c, kpi_id=kpi_id) for c in self.columns]
+        # Concat → row-wise sum keeps NaN handling consistent with
+        # ``pandas.DataFrame[columns].sum(axis=1)`` (NaN treated as 0).
+        return pd.concat(cols, axis=1).sum(axis=1)
+
+    def referenced_columns(self) -> Iterable[str]:
+        yield from self.columns
+
+
+class _MinColumnsNode(_FormulaNode):
+    kind: Literal["min_columns"]
+    columns: List[str] = Field(min_length=2)
+
+    def evaluate(self, df, *, kpi_id: str):
+        import pandas as pd
+
+        cols = [_read_column(df, c, kpi_id=kpi_id).fillna(0.0) for c in self.columns]
+        return pd.concat(cols, axis=1).min(axis=1)
+
+    def referenced_columns(self) -> Iterable[str]:
+        yield from self.columns
+
+
+class _AggregateNode(_FormulaNode):
     kind: Literal["aggregate"]
     op: Literal["sum", "max", "min", "mean"]
     of: "FormulaNode"
@@ -80,8 +164,24 @@ class _AggregateNode(_StrictBase):
     # introducing a denominator). Defaults to 1.0 (no-op).
     scale: float = 1.0
 
+    def evaluate(self, df, *, kpi_id: str):
+        import pandas as pd
 
-class _DivideNode(_StrictBase):
+        series = self.of.evaluate(df, kpi_id=kpi_id)
+        if not isinstance(series, pd.Series):
+            raise KPIDefinitionError(
+                f"{kpi_id}: 'aggregate' expects a Series, got {type(series).__name__}"
+            )
+        op_fn = _AGGREGATE_OPS.get(self.op)
+        if op_fn is None:
+            raise KPIDefinitionError(f"{kpi_id}: unknown aggregate op '{self.op}'")
+        return op_fn(series) * float(self.scale)
+
+    def referenced_columns(self) -> Iterable[str]:
+        yield from self.of.referenced_columns()
+
+
+class _DivideNode(_FormulaNode):
     kind: Literal["divide"]
     numerator: "FormulaNode"
     denominator: "FormulaNode"
@@ -89,21 +189,57 @@ class _DivideNode(_StrictBase):
     # convert MWh→kWh when num is in MWh and den is in m²).
     scale: float = 1.0
 
+    def evaluate(self, df, *, kpi_id: str):
+        num_s = _as_scalar(
+            self.numerator.evaluate(df, kpi_id=kpi_id), kpi_id, "divide.numerator"
+        )
+        den_s = _as_scalar(
+            self.denominator.evaluate(df, kpi_id=kpi_id), kpi_id, "divide.denominator"
+        )
+        if den_s == 0:
+            # Genuine zero denominator (e.g. zero GFA in an empty
+            # scenario) — surface as not-available rather than
+            # returning inf / NaN.
+            raise KPINotAvailable(
+                kpi_id, reason="zero denominator in divide"
+            )
+        result = float(num_s / den_s) * float(self.scale)
+        if not math.isfinite(result):
+            raise KPINotAvailable(kpi_id, reason="non-finite result in divide")
+        return result
 
-class _ShareOfNode(_StrictBase):
+    def referenced_columns(self) -> Iterable[str]:
+        yield from self.numerator.referenced_columns()
+        yield from self.denominator.referenced_columns()
+
+
+class _ShareOfNode(_FormulaNode):
     kind: Literal["share_of"]
     part: "FormulaNode"
     whole: "FormulaNode"
     # Returns ``part / whole * 100`` so consumers get a percentage
     # already; the unit on the KPI entry should be ``%``.
+    # Shown to the user when ``whole`` is zero, so say what is missing
+    # (e.g. "no PV generation in this what-if").
+    zero_whole_reason: str = Field(default="zero whole in share_of", min_length=1)
 
+    def evaluate(self, df, *, kpi_id: str):
+        part = _as_scalar(
+            self.part.evaluate(df, kpi_id=kpi_id), kpi_id, "share_of.part"
+        )
+        whole = _as_scalar(
+            self.whole.evaluate(df, kpi_id=kpi_id), kpi_id, "share_of.whole"
+        )
+        if whole == 0:
+            raise KPINotAvailable(kpi_id, reason=self.zero_whole_reason)
+        result = float(part / whole) * 100.0
+        if not math.isfinite(result):
+            raise KPINotAvailable(kpi_id, reason="non-finite result in share_of")
+        return result
 
-class _PVAnalyticsNode(_StrictBase):
-    kind: Literal["pv_analytics"]
-    # One of the summary's annual PV analytics, as a percentage. Reads the hourly ``date`` /
-    # ``PV_kWh`` / ``GRID_kWh`` of a final-energy what-if's ``final_energy.csv`` and delegates
-    # to ``cea.analysis.final_energy.pv_analytics`` so the card equals the summary's value.
-    metric: Literal["generation_to_load", "self_consumption", "self_sufficiency"]
+    def referenced_columns(self) -> Iterable[str]:
+        yield from self.part.referenced_columns()
+        yield from self.whole.referenced_columns()
 
 
 # Discriminated union over `kind` — pydantic picks the right node
@@ -114,10 +250,10 @@ FormulaNode = Annotated[
     Union[
         _ColumnNode,
         _SumColumnsNode,
+        _MinColumnsNode,
         _AggregateNode,
         _DivideNode,
         _ShareOfNode,
-        _PVAnalyticsNode,
     ],
     Field(discriminator="kind"),
 ]
