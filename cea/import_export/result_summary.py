@@ -1298,7 +1298,7 @@ def exec_aggregate_building_lifecycle_emissions(locator, hour_start, hour_end, s
         # After combining all dataframes, sum all rows for each building
         if aggregated_df is not None and not aggregated_df.empty and 'name' in aggregated_df.columns:
             # Get numeric columns to sum
-            numeric_cols = [col for col in aggregated_df.columns if col not in ['name', 'date']]
+            numeric_cols = [col for col in aggregated_df.columns if col not in ['name', 'date', 'period']]
             # Group by building name and sum all numeric columns
             aggregated_df = aggregated_df.groupby('name', as_index=False)[numeric_cols].sum()
 
