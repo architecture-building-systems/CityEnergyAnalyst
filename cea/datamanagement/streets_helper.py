@@ -12,8 +12,12 @@ from packaging import version
 
 import cea.config
 import cea.inputlocator
+from cea.datamanagement._osmnx import configure_osmnx
+from cea.datamanagement.provenance import OSM_ATTRIBUTION, OSM_LICENSE, OSM_URL, record_input_provenance
 from cea.datamanagement.surroundings_helper import get_zone_and_surr_in_projected_crs
 from cea.utilities.standardize_coordinates import get_projected_coordinate_system, get_geographic_coordinate_system
+
+configure_osmnx()
 
 __author__ = "Jimeno Fonseca"
 __copyright__ = "Copyright 2018, Architecture and Building Systems - ETH Zurich"
@@ -171,6 +175,19 @@ def geometry_extractor_osm(locator, config):
         projected_data = edges_gdf.to_crs(get_projected_coordinate_system(float(min_lat), float(min_lon)))
         locator.ensure_parent_folder_exists(shapefile_out_path)
         projected_data[['geometry']].to_file(shapefile_out_path)
+        record_input_provenance(
+            locator,
+            "streets",
+            shapefile_out_path,
+            source="osm",
+            license=OSM_LICENSE,
+            attribution=OSM_ATTRIBUTION,
+            url=OSM_URL,
+            details={
+                "include_private_streets": bool_include_private_streets,
+                "overpass_url": getattr(osmnx.settings, "overpass_url", None),
+            },
+        )
         print(f"Successfully extracted and saved streets to: {shapefile_out_path}")
     except Exception as e:
         print(f"Error projecting or saving street data: {e}")

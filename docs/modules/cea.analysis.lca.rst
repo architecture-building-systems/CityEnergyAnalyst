@@ -24,11 +24,3 @@ cea.analysis.lca.main module
    :members:
    :undoc-members:
    :show-inheritance:
-
-cea.analysis.lca.operation module
----------------------------------
-
-.. automodule:: cea.analysis.lca.operation
-   :members:
-   :undoc-members:
-   :show-inheritance:

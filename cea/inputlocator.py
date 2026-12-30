@@ -200,6 +200,12 @@ class InputLocator(object):
         """Returns the inputs folder of a scenario"""
         return os.path.join(self.scenario, "inputs")
 
+    def get_input_provenance_file(self):
+        """Returns the scenario input provenance file.
+
+        `scenario/inputs/provenance.json`"""
+        return os.path.join(self.get_input_folder(), "provenance.json")
+
     def get_output_folder(self):
         """Returns the outputs folder of a scenario"""
         return os.path.join(self.scenario, "outputs")

@@ -42,9 +42,9 @@ class AnnualEnergyConsumptionPlot(cea.plots.thermal_networks.ThermalNetworksPlot
 
         def calc_graph(self):
             analysis_fields = ['Q_dem_kWh', 'P_loss_kWh', 'Q_loss_kWh']
-            annual_loads = self.hourly_loads.sum()[0]
-            Pumping_kWh = self.plant_pumping_requirement_kWh.sum()[0]
-            Q_loss_kWh = self.total_thermal_losses_kWh.sum()[0]
+            annual_loads = self.hourly_loads.sum().iloc[0]
+            Pumping_kWh = self.plant_pumping_requirement_kWh.sum().iloc[0]
+            Q_loss_kWh = self.total_thermal_losses_kWh.sum().iloc[0]
 
             graph = []
             # format demand values

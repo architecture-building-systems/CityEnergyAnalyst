@@ -1,10 +1,10 @@
 name: Ruff
 on:
   pull_request:
-    paths: ['cea/**']
+    paths: ['cea/**', 'pyproject.toml', '.github/workflows/linter.yml']
   push:
     branches: [ master ]
-    paths: ['cea/**']
+    paths: ['cea/**', 'pyproject.toml', '.github/workflows/linter.yml']
 
 jobs:
   ruff:
@@ -19,8 +19,6 @@ jobs:
         uses: astral-sh/ruff-action@v4.1.0
         with:
           src: ./cea
-          # Pinned to match the pixi-locked local version (see pyproject.toml's
-          # lint dependency group). pyproject.toml's [tool.ruff] doesn't set an
-          # explicit lint.select, so the active ruleset is whatever ruff's
-          # default is for a given release. Update CI version once the local version is updated.
-          version: 0.15.20
+          # No `version:` here: the action reads the ruff pin from pyproject.toml's
+          # `lint` dependency group, so local `pixi run lint` and CI use the same version.
+          # The ruleset is pinned via [tool.ruff] lint.select, not ruff's defaults.

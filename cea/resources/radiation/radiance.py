@@ -8,8 +8,9 @@ import sys
 from enum import Enum
 
 import numpy as np
+import pandas as pd
 
-from cea.resources.radiation.geometry_generator import BuildingGeometry
+from cea.resources.radiation.epw_to_wea import epw_to_wea
 from py4design.py3dmodel.fetch import points_frm_occface
 
 
@@ -72,18 +73,13 @@ class CEADaySim:
     def create_radiance_material(self, building_surface_properties):
         add_rad_mat(self.rad_material_path, building_surface_properties)
 
-    def create_radiance_geometry(self, geometry_terrain, building_surface_properties, zone_building_names,
-                                 surroundings_building_names, geometry_pickle_dir):
-        create_rad_geometry(self.rad_geometry_path, geometry_terrain, building_surface_properties, zone_building_names,
-                            surroundings_building_names, geometry_pickle_dir)
-
     def create_radiance_shading(self, tree_surfaces, leaf_area_densities):
         def tree_to_radiance(tree_id, tree_surface_list):
             for num, occ_face in enumerate(tree_surface_list):
                 surface_name = f"tree_surface_{tree_id}_{num}"
                 yield RadSurface(surface_name, occ_face, f"tree_material_{tree_id}")
 
-        with open(self.daysim_shading_path, "w") as rad_file:
+        with open(self.daysim_shading_path, "w", newline="\n") as rad_file:
             # # write material for trees
             for i, tree in enumerate(tree_surfaces):
                 # light would pass through at least 2 surfaces so we divide the effect by half
@@ -147,19 +143,14 @@ class CEADaySim:
                "lower_diffuse_threshold 2\n"
 
     def execute_epw2wea(self, epw_weather_path, ground_reflectance=0.2):
-        command = f'epw2wea "{epw_weather_path}" "{self.wea_weather_path}"'
-
-        # get site information from stdout of epw2wea
-        epw2wea_result = self.run_cmd(command, self.daysim_dir)
-        site_headers = epw2wea_result
-
-        epw2wea_output = site_headers.replace('\r', '')
-        self.site_info = f"{epw2wea_output}\n" \
+        # Convert EPW to WEA in pure Python to avoid DAYSIM's epw2wea 200-char path buffer crash (#4080).
+        site_headers = epw_to_wea(epw_weather_path, self.wea_weather_path)
+        self.site_info = f"{site_headers}\n" \
                          f"ground_reflectance {ground_reflectance}\n"
 
         # Save info of original epw file
         weather_info_path = os.path.join(self.common_inputs, "weather_info.txt")
-        with open(weather_info_path, "w") as weather_info:
+        with open(weather_info_path, "w", newline="\n") as weather_info:
             weather_info.write(f'# Original epw file: {epw_weather_path}')
             weather_info.write(self.site_info)
 
@@ -171,7 +162,7 @@ class CEADaySim:
                                                         os.path.basename(self.daysim_geometry_path))
 
         # create header file for radfiles2daysim
-        with open(hea_path, "w") as hea_file:
+        with open(hea_path, "w", newline="\n") as hea_file:
             building_info = f"{project_header}\n" \
                             f"{geometry_header}\n" \
                             f"radiance_source_files 2, {self.rad_material_path}, {self.rad_geometry_path}\n"
@@ -236,7 +227,7 @@ class DaySimProject(object):
         # This makes the results reproducible / deterministic
         additional_rtrace_parameter = "additional_rtrace_parameter -u-"
 
-        with open(self.hea_path, "w") as hea_file:
+        with open(self.hea_path, "w", newline="\n") as hea_file:
             header = f"{project_header}\n" \
                      f"{site_info_header}\n" \
                      f"{geometry_header}\n" \
@@ -266,13 +257,13 @@ class DaySimProject(object):
         :param sensor_output_unit: the unit for all sensor points (w/m2 or lux)
         """
         # create sensor file
-        with open(self.sensor_path, "w") as sensor_file:
+        with open(self.sensor_path, "w", newline="\n") as sensor_file:
             sensors = "".join(f"{pos[0]} {pos[1]} {pos[2]} {norm[0]} {norm[1]} {norm[2]}\n"
                               for pos, norm in zip(sensor_positions, sensor_normals))
             sensor_file.write(sensors)
 
         # add sensor file location to header file
-        with open(self.hea_path, "a") as hea_file:
+        with open(self.hea_path, "a", newline="\n") as hea_file:
             # write the sensor file location into the .hea
             sensor_path = os.path.relpath(self.sensor_path, self.project_path)
             hea_file.write(f"sensor_file {sensor_path}\n")
@@ -309,7 +300,7 @@ class DaySimProject(object):
         :param int rad_dp: Secondary source pre-sampling density.
         """
 
-        with open(self.hea_path, "a") as hea_file:
+        with open(self.hea_path, "a", newline="\n") as hea_file:
             radiance_parameters = f"ab {rad_ab}\n" \
                                   f"ad {rad_ad}\n" \
                                   f"as {rad_as}\n" \
@@ -335,8 +326,8 @@ class DaySimProject(object):
         Uses date values found in the weather file for DAYSIM
         """
         shading_profile = os.path.join(self.tmp_directory, "shading_profile.csv")
-        with open(self.wea_weather_path) as wea, open(shading_profile, "w") as f:
-            csv_writer = csv.writer(f, delimiter=',')
+        with open(self.wea_weather_path) as wea, open(shading_profile, "w", newline="") as f:
+            csv_writer = csv.writer(f, delimiter=',', lineterminator='\n')
             wea_reader = csv.reader(wea, delimiter=' ', )
 
             # Write headers
@@ -405,7 +396,7 @@ class DaySimProject(object):
                                   f"0\n"
                                   f"ManualControl {self.daysim_shading_path}\n")
 
-        with open(self.hea_path, "a") as hea_file:
+        with open(self.hea_path, "a", newline="\n") as hea_file:
             hea_file.write(shading_parameters)
 
     def execute_gen_dc(self):
@@ -447,9 +438,25 @@ class DaySimProject(object):
         ill_path = os.path.join(self.project_path, f"{self.project_name}.ill")
         # if self.shading_exists:
         #     ill_path = os.path.join(self.project_path, f"shading_{self.project_name}.ill")
+        first_line = ""
         with open(ill_path) as f:
-            reader = csv.reader(f, delimiter=' ')
-            data = np.array([np.array(row[4:], dtype=np.float32) for row in reader]).T
+            for line in f:
+                if line.strip():
+                    first_line = line
+                    break
+        n_cols = len(first_line.split())
+        if n_cols <= 3:
+            return np.empty((0, 0), dtype=np.float32)
+
+        # ds_illum writes "month day hour  v0 v1 ...": 3 timestamp columns followed by sensor irradiance values
+        data = pd.read_csv(
+            ill_path,
+            sep=r"\s+",
+            header=None,
+            usecols=range(3, n_cols),
+            dtype=np.float32,
+            engine="c",
+        ).to_numpy().T
 
         return data
 
@@ -472,32 +479,38 @@ class RadSurface(object):
 
     def rad(self):
         """
-        Returns surface information as Radiance string format.
-
-        Format from Radiance manual:
-        `modifier` `type` `identifier`
-        `number of string arguments` `string arguments`
-        `number of integer arguments` `integer arguments`
-        `number of decimal arguments` `decimal arguments`
-
-        In this case,
-        `modifier` would be the name of the material
-        `type` would be 'polygon'
-        there will be no string or integer arguments
-        decimal arguments would be points of vertices
-
         :returns str: The surface written into radiance readable string.
         """
+        return polygon_to_rad(self.name, self.points, self.material)
 
-        num_of_points = len(self.points) * 3
-        points = "\n".join([f"{point[0]}  {point[1]}  {point[2]}" for point in self.points])
 
-        surface = f"{self.material} polygon {self.name}\n" \
-                  f"0\n" \
-                  f"0\n" \
-                  f"{num_of_points}\n" \
-                  f"{points}\n"
-        return surface
+def polygon_to_rad(name, points, material):
+    """
+    Returns a polygon as Radiance string format.
+
+    Format from Radiance manual:
+    `modifier` `type` `identifier`
+    `number of string arguments` `string arguments`
+    `number of integer arguments` `integer arguments`
+    `number of decimal arguments` `decimal arguments`
+
+    In this case,
+    `modifier` would be the name of the material
+    `type` would be 'polygon'
+    there will be no string or integer arguments
+    decimal arguments would be points of vertices
+
+    :param str name: Name of surface
+    :param points: xyz coordinates of each vertex
+    :param str material: Name of material
+    :returns str: The surface written into radiance readable string.
+    """
+    vertices = "\n".join([f"{point[0]}  {point[1]}  {point[2]}" for point in points])
+    return f"{material} polygon {name}\n" \
+           f"0\n" \
+           f"0\n" \
+           f"{len(points) * 3}\n" \
+           f"{vertices}\n"
 
 
 def calc_transmissivity(G_value):
@@ -516,7 +529,7 @@ def add_rad_mat(daysim_mat_file, ageometry_table):
     file_path = daysim_mat_file
     roughness = 0.02
     specularity = 0.03
-    with open(file_path, 'w') as write_file:
+    with open(file_path, 'w', newline="\n") as write_file:
         # first write the material use for the terrain and surrounding buildings
         string = "void plastic reflectance0.2\n" \
                  "0\n" \
@@ -571,62 +584,72 @@ def add_rad_mat(daysim_mat_file, ageometry_table):
                 written_mat_name_list.add(mat_name)
 
 
-def create_rad_geometry(file_path, geometry_terrain, building_surface_properties, zone_building_names,
-                        surroundings_building_names, geometry_pickle_dir):
-    def terrain_to_radiance(tin_occface_terrain):
-        for num, occ_face in enumerate(tin_occface_terrain):
-            surface_name = f"terrain_srf{num}"
-            material_name = "reflectance0.2"
-            yield RadSurface(surface_name, occ_face, material_name)
+def write_surface_polygons(rad_file, surfaces):
+    """Stream ``(name, points, material)`` polygon tuples directly into an open ``.rad`` file.
 
-    def zone_building_to_radiance(building_properties, surface_properties):
-        name = building_properties.name
+    This is the geometry-engine-agnostic Radiance export interface: both the OpenCASCADE
+    building generator and future 3D mesh importers (e.g. OBJ) can feed polygon vertices
+    here without holding B-Rep objects in memory.
+    """
+    for name, points, material in surfaces:
+        rad_file.write(polygon_to_rad(name.replace(" ", "_"), points, material))
 
-        # windows
-        for num, occ_face in enumerate(building_properties.windows):
-            material = surface_properties['type_win'][name]
-            surface_name = f"win_{name}_{num}"
-            material_name = f"win_{material}"
-            yield RadSurface(surface_name, occ_face, material_name)
 
-        # walls
-        for num, occ_face in enumerate(building_properties.walls):
-            material = surface_properties['type_wall'][name]
-            surface_name = f"wall_{name}_{num}"
-            material_name = f"wall_{material}"
-            yield RadSurface(surface_name, occ_face, material_name)
+def write_terrain_rad(rad_file, geometry_terrain):
+    # vertices reversed to match the clockwise order in which `points_frm_occface` returns those of the buildings
+    # `tolist` per triangle, since converting the whole mesh at once takes several times its memory
+    write_surface_polygons(
+        rad_file,
+        ((f"terrain_srf{num}", points.tolist(), "reflectance0.2")
+         for num, points in enumerate(geometry_terrain[:, ::-1])),
+    )
 
-        # roofs
-        for num, occ_face in enumerate(building_properties.roofs):
-            material = surface_properties['type_roof'][name]
-            surface_name = f"roof_{name}_{num}"
-            material_name = f"roof_{material}"
-            yield RadSurface(surface_name, occ_face, material_name)
 
-    def surrounding_building_to_radiance(building_properties):
-        name = building_properties.name
+def write_zone_building_rad(rad_file, building_geometry, building_materials):
+    """Stream one zone building's window, wall, and roof OCC faces to an open ``.rad`` file."""
+    name = building_geometry.name
+    win_mat = f"win_{building_materials['type_win']}"
+    wall_mat = f"wall_{building_materials['type_wall']}"
+    roof_mat = f"roof_{building_materials['type_roof']}"
 
-        # walls
-        for num, occ_face in enumerate(building_properties.walls):
-            surface_name = f"surrounding_buildings_wall_{name}_{num}"
-            yield RadSurface(surface_name, occ_face, "reflectance0.2")
+    write_surface_polygons(
+        rad_file,
+        ((f"win_{name}_{num}", points_frm_occface(occ_face), win_mat)
+         for num, occ_face in enumerate(building_geometry.windows)),
+    )
+    write_surface_polygons(
+        rad_file,
+        ((f"wall_{name}_{num}", points_frm_occface(occ_face), wall_mat)
+         for num, occ_face in enumerate(building_geometry.walls)),
+    )
+    write_surface_polygons(
+        rad_file,
+        ((f"roof_{name}_{num}", points_frm_occface(occ_face), roof_mat)
+         for num, occ_face in enumerate(building_geometry.roofs)),
+    )
 
-        # roofs
-        for num, occ_face in enumerate(building_properties.roofs):
-            surface_name = f"surrounding_buildings_roof_{name}_{num}"
-            yield RadSurface(surface_name, occ_face, "reflectance0.2")
 
-    with open(file_path, "w") as rad_file:
-        for terrain_surface in terrain_to_radiance(geometry_terrain):
-            rad_file.write(terrain_surface.rad())
+def write_surrounding_building_rad(rad_file, name, walls, roofs):
+    """Stream one surrounding building's wall and roof OCC faces to an open ``.rad`` file."""
+    write_surface_polygons(
+        rad_file,
+        ((f"surrounding_buildings_wall_{name}_{num}", points_frm_occface(occ_face), "reflectance0.2")
+         for num, occ_face in enumerate(walls)),
+    )
+    write_surface_polygons(
+        rad_file,
+        ((f"surrounding_buildings_roof_{name}_{num}", points_frm_occface(occ_face), "reflectance0.2")
+         for num, occ_face in enumerate(roofs)),
+    )
 
-        for building_name in zone_building_names:
-            building_geometry = BuildingGeometry.load(os.path.join(geometry_pickle_dir, 'zone', building_name))
-            for building_surface in zone_building_to_radiance(building_geometry, building_surface_properties):
-                rad_file.write(building_surface.rad())
 
-        for building_name in surroundings_building_names:
-            building_geometry = BuildingGeometry.load(
-                os.path.join(geometry_pickle_dir, 'surroundings', building_name))
-            for building_surface in surrounding_building_to_radiance(building_geometry):
-                rad_file.write(building_surface.rad())
+def assemble_rad_geometry(file_path, geometry_terrain, rad_fragment_paths):
+    """Write terrain polygons (if provided) and append streamed ``.rad`` fragment files."""
+    with open(file_path, "w", newline="\n") as rad_file:
+        if geometry_terrain is not None:
+            write_terrain_rad(rad_file, geometry_terrain)
+
+    with open(file_path, "ab") as rad_file:
+        for frag_path in rad_fragment_paths:
+            with open(frag_path, "rb") as frag_file:
+                shutil.copyfileobj(frag_file, rad_file, length=1024 * 1024)

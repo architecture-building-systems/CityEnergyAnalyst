@@ -166,6 +166,31 @@ def test_current_properties_and_a_saved_analysis_show_the_same_flows(scenario):
     assert any('Demand has changed' in note for note in notes)
 
 
+def test_supply_tables_are_read_once_per_request_not_once_per_building(scenario, monkeypatch):
+    locator, config, _ = scenario
+    demand = pd.DataFrame({'date': get_date_range_hours_from_year(2020), 'Qhs_sys_kWh': 2., 'Qww_sys_kWh': 1.,
+                           'Qww_kWh': .75, 'Qcs_sys_kWh': 3., 'E_sys_kWh': 4.})
+    for name in ('A', 'B'):
+        csv(locator.get_demand_results_file(name), demand)
+    folders = [Path(locator.get_building_supply()), Path(locator.get_db4_folder()) / 'ASSEMBLIES' / 'SUPPLY']
+    reads = []
+    read_csv = pd.read_csv
+
+    def counted(path, *args, **kwargs):
+        if any(Path(path).resolve().is_relative_to(folder.resolve()) for folder in folders):
+            reads.append(Path(path).name)
+        return read_csv(path, *args, **kwargs)
+
+    monkeypatch.setattr(pd, 'read_csv', counted)
+    one = energy_hub(locator, config, ['A'])['graphs']
+    reads_for_one = sorted(reads)
+    reads.clear()
+    both = energy_hub(locator, config, ['A', 'B'])['graphs']
+    assert all(graph['has_results'] and not graph['notes'] for graph in both)
+    assert both[0] == one[0]
+    assert reads_for_one and sorted(reads) == reads_for_one
+
+
 def test_a_booster_is_drawn_only_when_final_energy_uses_it(scenario):
     locator, config, _ = scenario
     district = {'scale': 'DISTRICT', 'carrier': 'DH', 'assembly_code': 'dh', 'network_name': 'north'}

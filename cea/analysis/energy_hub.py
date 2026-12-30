@@ -4,7 +4,7 @@ import math
 import operator
 from collections.abc import Iterable
 from dataclasses import dataclass
-from functools import reduce
+from functools import cached_property, reduce
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -14,6 +14,7 @@ import pandas as pd
 import cea.schemas
 from cea.analysis.final_energy.calculation import (
     calculate_building_final_energy,
+    load_production_supply_configuration,
     parse_solar_panel_configuration,
     parse_supply_assembly,
 )
@@ -224,6 +225,11 @@ class Selection:
     network: str | None = None
     whatif_name: str | None = None
     day: int | None = None
+
+    @cached_property
+    def final_energy_supply(self) -> pd.DataFrame:
+        """supply.csv typed as Final Energy reads it (blank is NaN, unlike ``_table``), read once per request."""
+        return pd.read_csv(_scenario_path(self.locator, self.locator.get_building_supply())).set_index('name')
 
 
 class Hub:
@@ -517,9 +523,12 @@ def _final_energy(hub: Hub, config: Configuration) -> Result | None:
     config = copy.deepcopy(config)
     config.final_energy.overwrite_supply_settings = False
     config.final_energy.network_name = hub.selection.network or ''
+
     def calculate() -> tuple[pd.DataFrame | None, str]:
         try:
-            return calculate_building_final_energy(hub.name, locator, config).round(3), ''
+            supply = load_production_supply_configuration(
+                hub.name, locator, config, hub.selection.final_energy_supply, hub.selection.db)
+            return calculate_building_final_energy(hub.name, locator, config, supply).round(3), ''
         except (ValueError, KeyError, FileNotFoundError) as exc:
             return None, ' '.join(str(exc.args[-1]).split())
 

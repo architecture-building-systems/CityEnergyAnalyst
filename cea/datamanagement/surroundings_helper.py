@@ -7,7 +7,7 @@ import math
 import os
 
 import numpy as np
-import osmnx
+import osmnx  # noqa: F401 — kept for callers/tests patching surroundings_helper.osmnx.features_from_polygon
 import pandas as pd
 from geopandas import GeoDataFrame as gdf
 from geopandas.tools import sjoin as spatial_join
@@ -15,10 +15,17 @@ from shapely import MultiPolygon
 
 import cea.config
 import cea.inputlocator
+from cea.datamanagement._osmnx import configure_osmnx
+from cea.datamanagement.building_sources import NoBuildingsFoundError, get_building_source
+from cea.datamanagement.provenance import record_input_provenance
+from cea.datamanagement.databases_verification import MINIMUM_STOREY_HEIGHT_M
+from cea.datamanagement.utils import generate_empty_surroundings  # noqa: F401
 from cea.datamanagement.zone_helper import parse_building_floors, clean_geometries
 from cea.demand import constants
 from cea.utilities.standardize_coordinates import get_projected_coordinate_system, get_geographic_coordinate_system, \
     get_lat_lon_projected_shapefile
+
+configure_osmnx()
 
 __author__ = "Jimeno Fonseca"
 __copyright__ = "Copyright 2018, Architecture and Building Systems - ETH Zurich"
@@ -29,8 +36,7 @@ __maintainer__ = "Daren Thomas"
 __email__ = "cea@arch.ethz.ch"
 __status__ = "Production"
 
-def generate_empty_surroundings(crs) -> gdf:
-    return gdf(columns=["name", "height_ag", "floors_ag"], geometry=[], crs=crs)
+
 
 
 def calc_surrounding_area(zone_gdf: gdf, buffer_m: float):
@@ -67,35 +73,60 @@ def get_zone_and_surr_in_projected_crs(locator):
     return zone_gdf, surroundings_gdf
 
 
-def clean_attributes(shapefile, key):
-    # local variables
+def clean_attributes(shapefile, key, source_label="OSM"):
     no_buildings = shapefile.shape[0]
     list_of_columns = shapefile.columns
 
-    # Check which attributes the OSM has, Sometimes it does not have any and indicate the data source
-    if 'building:levels' not in list_of_columns:
-        shapefile['building:levels'] = [3] * no_buildings
-        shapefile['REFERENCE'] = "CEA - assumption"
-    elif pd.isnull(shapefile['building:levels']).all():
-        shapefile['building:levels'] = [3] * no_buildings
-        shapefile['REFERENCE'] = "CEA - assumption"
-    else:
-        shapefile['REFERENCE'] = ["OSM - median" if x is np.nan else "OSM - as it is" for x in
-                                  shapefile['building:levels']]
+    raw_height = (
+        pd.to_numeric(shapefile['height'], errors='coerce').replace([np.inf, -np.inf], np.nan)
+        if 'height' in list_of_columns
+        else pd.Series(np.nan, index=shapefile.index, dtype=float)
+    )
+    valid_height = raw_height.notna() & (raw_height > 0)
+    height_floors = (raw_height / constants.H_F).round().clip(lower=1).where(valid_height)
+
     if 'roof:levels' not in list_of_columns:
         shapefile['roof:levels'] = 0
 
-    # get the median from the area:
-    data_osm_floors1 = shapefile['building:levels'].fillna(0)
-    data_osm_floors2 = shapefile['roof:levels'].fillna(0)
-    data_floors_sum = [x + y for x, y in
-                       zip([parse_building_floors(x) for x in data_osm_floors1],
-                           [parse_building_floors(x) for x in data_osm_floors2])]
-    data_floors_sum_with_nan = [np.nan if x < 1.0 else x for x in data_floors_sum]
-    data_osm_floors_joined = int(
-        math.ceil(np.nanmedian(data_floors_sum_with_nan)))  # median so we get close to the worse case
-    shapefile["floors_ag"] = [int(x) if not pd.isna(x) else data_osm_floors_joined for x in data_floors_sum_with_nan]
-    shapefile["height_ag"] = shapefile["floors_ag"] * constants.H_F
+    raw_levels = (
+        shapefile['building:levels'].fillna(0)
+        if 'building:levels' in list_of_columns
+        else pd.Series(0, index=shapefile.index, dtype=float)
+    )
+    levels = pd.Series([parse_building_floors(x) for x in raw_levels], index=shapefile.index, dtype=float)
+    roof_levels = pd.Series(
+        [parse_building_floors(x) for x in shapefile['roof:levels'].fillna(0)],
+        index=shapefile.index,
+        dtype=float,
+    )
+    floors_from_levels = (levels + roof_levels).where(lambda s: s >= 1.0)
+
+    measured_floors = floors_from_levels.where(floors_from_levels.notna(), height_floors)
+    has_measured = measured_floors.notna() | valid_height
+
+    if not has_measured.any():
+        shapefile['building:levels'] = [3] * no_buildings
+        shapefile['floors_ag'] = 3
+        shapefile['height_ag'] = shapefile['floors_ag'] * constants.H_F
+        shapefile['REFERENCE'] = "CEA - assumption"
+    else:
+        median_floors = int(math.ceil(np.nanmedian(measured_floors)))
+        shapefile['floors_ag'] = measured_floors.fillna(median_floors).astype(int)
+        default_height = (shapefile['floors_ag'] * constants.H_F).astype(float)
+        # Prefer measured height when present and tall enough to fit the assigned storeys;
+        # for height-only inputs, fall back to the median measured height when both are missing.
+        if floors_from_levels.notna().any():
+            use_measured_height = valid_height & (raw_height >= shapefile['floors_ag'] * MINIMUM_STOREY_HEIGHT_M)
+            shapefile['height_ag'] = default_height.where(~use_measured_height, raw_height).astype(float)
+        else:
+            median_height = float(np.nanmedian(raw_height.where(valid_height)))
+            shapefile['height_ag'] = raw_height.where(valid_height, median_height).astype(float)
+            shapefile['floors_ag'] = (shapefile['height_ag'] / constants.H_F).round().clip(lower=1).astype(int)
+
+        shapefile['REFERENCE'] = [
+            f"{source_label} - as it is" if ok else f"{source_label} - median"
+            for ok in has_measured
+        ]
 
     # add description
     if "description" in list_of_columns:
@@ -141,7 +172,7 @@ def erase_no_surrounding_areas(all_surroundings, zone, area_with_buffer):
     return relevant_surroundings.copy()
 
 
-def geometry_extractor_osm(locator, config):
+def geometry_extractor_osm(locator, config, *, use_cache: bool = True):
     """this is where the action happens if it is more than a few lines in ``main``.
     NOTE: ADD YOUR SCRIPT'S DOCUMENTATION HERE (how)
     NOTE: RENAME THIS FUNCTION (SHOULD PROBABLY BE THE SAME NAME AS THE MODULE)
@@ -149,6 +180,7 @@ def geometry_extractor_osm(locator, config):
 
     # local variables:
     buffer_m = config.surroundings_helper.buffer
+    source = config.surroundings_helper.source
     shapefile_out_path = locator.get_surroundings_geometry()
     zone = gdf.from_file(locator.get_zone_geometry())
 
@@ -163,25 +195,57 @@ def geometry_extractor_osm(locator, config):
     # get footprints of all the surroundings
     print("Getting building footprints")
     area_with_buffer_polygon = area_with_buffer.to_crs(get_geographic_coordinate_system()).geometry.values[0]
-    all_surroundings = osmnx.features_from_polygon(polygon=area_with_buffer_polygon, tags={"building": True})
-    all_surroundings = all_surroundings.to_crs(get_projected_coordinate_system(float(lat), float(lon)))
+    try:
+        fetched = get_building_source(source, use_cache=use_cache).fetch(area_with_buffer_polygon)
+    except NoBuildingsFoundError:
+        print('No buildings were found within range based on buffer parameter.')
+        result = generate_empty_surroundings(zone.crs)
+        result.to_file(shapefile_out_path)
+        record_input_provenance(
+            locator,
+            "surroundings",
+            shapefile_out_path,
+            source=source,
+            details={"buffer_m": buffer_m, "empty": True},
+        )
+        return
+
+    all_surroundings = fetched.gdf.to_crs(get_projected_coordinate_system(float(lat), float(lon)))
 
     # erase overlapping area
     print("Removing unwanted buildings")
     surroundings = erase_no_surrounding_areas(all_surroundings, zone, area_with_buffer)
 
-    if not surroundings.shape[0] > 0:
+    is_empty = not surroundings.shape[0] > 0
+    if is_empty:
         print('No buildings were found within range based on buffer parameter.')
         # Create an empty surroundings file
         result = generate_empty_surroundings(surroundings.crs)
     else:
         # clean attributes of height, name and number of floors
-        result = clean_attributes(surroundings, key="CEA")
+        result = clean_attributes(surroundings, key="CEA", source_label=fetched.source_label)
         result = result.to_crs(get_projected_coordinate_system(float(lat), float(lon)))
         result = clean_geometries(result)
 
     # save to shapefile
     result.to_file(shapefile_out_path)
+
+    prov = dict(fetched.provenance)
+    details = dict(prov.get("details") or {})
+    details["buffer_m"] = buffer_m
+    if is_empty:
+        details["empty"] = True
+    record_input_provenance(
+        locator,
+        "surroundings",
+        shapefile_out_path,
+        source=prov.get("source") or source,
+        attribution=prov.get("attribution", ""),
+        license=prov.get("license"),
+        release=prov.get("release"),
+        url=prov.get("url"),
+        details=details,
+    )
 
 
 def main(config: cea.config.Configuration):

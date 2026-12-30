@@ -1,15 +1,16 @@
 name: cea
 channels:
 - conda-forge
+- nodefaults
 dependencies:
-- numpy >=1.24.0,<2
+- numpy >=2.0,<3
 - scipy *
 - matplotlib *
 - geopandas >=1.0.0
 - shapely >=2.0.0
 - networkx >=3.4
 - scikit-learn *
-- numba *
+- numba >=0.68
 - pyyaml *
 - psutil *
 - pyarrow *
@@ -19,6 +20,4 @@ dependencies:
 - osmnx >=2.0.0
 - fiona *
 - gdal *
-- notebook *
-- python >=3.10
-- pip
+- python >=3.12

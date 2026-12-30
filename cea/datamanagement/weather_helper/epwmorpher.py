@@ -16,6 +16,7 @@ import threading
 # CEA import
 import cea.inputlocator
 import cea.config
+from cea.datamanagement.provenance import get_verified_entry, record_input_provenance
 
 # pyepwmorph import
 # pip install -e pyepwmorph for local dev
@@ -123,6 +124,18 @@ def convert_scenario_names(name):
             "Please choose one of: 'Best Case', 'Moderate', 'Upper Middle', or 'Worst Case'."
         )
 
+def _get_base_weather(locator):
+    """Describe the original source of the current weather file, or None if it is unknown."""
+    entry = get_verified_entry(locator, "weather")
+    if entry is None:
+        return None
+    if entry.get("source") == "pyepwmorph":
+        # Already morphed: carry the original source forward. If it was never known, it stays unknown.
+        details = entry.get("details")
+        return details.get("base_weather") if isinstance(details, dict) else None
+    return {k: entry[k] for k in ("source", "accessed_at", "url", "attribution", "details") if entry.get(k)}
+
+
 def morphing_workflow(locator, config):
     """Run the morphing workflow for the specified scenario.
 
@@ -150,6 +163,8 @@ def morphing_workflow(locator, config):
     if not os.path.exists(backup_epw):
         shutil.copy2(user_epw_file, backup_epw)
     
+    # Read provenance before the EPW, and check it again once MorphConfig has loaded the EPW (see below)
+    base_weather = _get_base_weather(locator)
     user_epw_object = pyepwmorph_io.Epw(user_epw_file)
     
     # 1.3. variable choice is specified in the config but defaults to temperature
@@ -196,7 +211,11 @@ def morphing_workflow(locator, config):
                                             output_directory, 
                                             model_sources=model_sources, 
                                             baseline_range=baseline_range)
-    
+    # Another job may have replaced the weather file while it was being read. Record no base weather then,
+    # rather than one that may not describe the EPW being morphed.
+    if _get_base_weather(locator) != base_weather:
+        base_weather = None
+
     # # 2. Morph the EPW file
     print(f"Config pathways are: {morph_config.model_pathways}")
     print(f"Config variables are: {morph_config.model_variables}")
@@ -237,7 +256,29 @@ def morphing_workflow(locator, config):
     # morphed_data.write_to_file(os.path.join(morph_config.output_directory,
     #                                         f"{str(user_future_year)}_{user_climate_pathway}_{percentile_key}.epw"))
 
-    morphed_data.write_to_file(os.path.join(morph_config.output_directory,"weather.epw"))
+    morphed_weather_path = os.path.join(morph_config.output_directory, "weather.epw")
+    morphed_data.write_to_file(morphed_weather_path)
+
+    details = {
+        "climate_pathway": user_climate_pathway,
+        "target_year": int(user_future_year),
+        "baseline_range": list(baseline_range),
+        "percentile": user_percentile,
+        "variables": list(user_variables),
+        "model_sources": list(model_sources),
+    }
+    if base_weather:
+        details["base_weather"] = base_weather
+
+    record_input_provenance(
+        locator,
+        "weather",
+        morphed_weather_path,
+        source="pyepwmorph",
+        attribution="pyepwmorph / CMIP6 (https://doi.org/10.1088/1742-6596/2600/8/082005)",
+        url="https://doi.org/10.1088/1742-6596/2600/8/082005",
+        details=details,
+    )
     
         
 

@@ -98,7 +98,9 @@ def _scenario_with_geometry(tmp_path, with_trees):
 
 
 @pytest.mark.parametrize("with_trees", [False, True])
-def test_main_writes_terrain_and_reference(tmp_path, with_trees):
+def test_main_writes_terrain_and_provenance(tmp_path, with_trees):
+    from cea.datamanagement.provenance import verify_input_provenance
+
     config, locator = _scenario_with_geometry(tmp_path, with_trees)
 
     with fake_terrain_tiles() as requested:
@@ -109,12 +111,18 @@ def test_main_writes_terrain_and_reference(tmp_path, with_trees):
     with rasterio.open(locator.get_terrain()) as terrain:
         assert terrain.count == 1
         assert terrain.res[0] == pytest.approx(config.terrain_helper.grid_size)
-    reference = os.path.join(os.path.dirname(locator.get_terrain()), "reference.txt")
-    with open(reference) as f:
-        content = f.read()
-    assert requested[0] in content
-    assert "fake-source" in content
-    assert terrain_helper.ATTRIBUTION_URL in content
+
+    legacy_reference = os.path.join(os.path.dirname(locator.get_terrain()), "reference.txt")
+    assert not os.path.exists(legacy_reference)
+    assert os.path.exists(locator.get_input_provenance_file())
+
+    verified = verify_input_provenance(locator)
+    entry = verified["entries"]["terrain"]
+    assert entry["status"] == "verified"
+    assert entry["source"] == "aws-terrain-tiles"
+    assert entry["details"]["attribution_url"] == terrain_helper.ATTRIBUTION_URL
+    assert entry["details"]["tiles"][0]["url"] == requested[0]
+    assert entry["details"]["tiles"][0]["imagery_sources"] == "fake-source"
 
 
 def test_trees_extend_the_terrain_extent(tmp_path):

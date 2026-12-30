@@ -6,7 +6,7 @@ import shutil
 import tempfile
 import traceback
 from contextlib import asynccontextmanager
-from typing import Dict, Any, Optional, List, Union
+from typing import Dict, Any, Optional, List, Union, Literal
 
 import geopandas
 import pandas as pd
@@ -14,7 +14,6 @@ import sqlalchemy.exc
 from fastapi import APIRouter, UploadFile, Form, HTTPException, Query, status, Path, Depends
 from fastapi.concurrency import run_in_threadpool
 from geopandas import GeoDataFrame
-from osgeo import gdal
 from pydantic import BaseModel
 from shapely.geometry import shape
 from starlette.datastructures import UploadFile as _UploadFile
@@ -22,11 +21,12 @@ from typing_extensions import Annotated
 
 import cea.config
 import cea.inputlocator
-from cea.datamanagement.utils import VOID_HEIGHT_COLUMN
+from cea.datamanagement.building_sources import BuildingSourceUnavailableError
+from cea.datamanagement.provenance import record_input_provenance
+from cea.datamanagement.utils import VOID_HEIGHT_COLUMN, generate_empty_surroundings
 from cea.datamanagement.databases_verification import verify_input_geometry_zone, verify_input_geometry_surroundings, \
     verify_input_typology, COLUMNS_ZONE_TYPOLOGY, COLUMNS_ZONE_GEOMETRY, \
     OPTIONAL_COLUMNS_ZONE_GEOMETRY, verify_input_terrain
-from cea.datamanagement.surroundings_helper import generate_empty_surroundings
 from cea.interfaces.dashboard.dependencies import CEAConfig, CEAProjectRoot, CEAProjectInfo, \
     create_project, CEAUserID, \
     CEAServerLimits
@@ -51,6 +51,14 @@ GENERATE_TERRAIN_CEA = 'generate-terrain-cea'
 GENERATE_STREET_CEA = 'generate-street-cea'
 EMTPY_GEOMETRY = 'none'
 
+
+def _input_filename(value: Union[str, UploadFile, None]) -> Optional[str]:
+    if isinstance(value, _UploadFile):
+        return value.filename or None
+    if isinstance(value, str) and value:
+        return os.path.basename(value)
+    return None
+
 class NewProject(BaseModel):
     project_name: str
     project_root: Optional[str] = None
@@ -68,6 +76,7 @@ class CreateScenario(BaseModel):
     weather: Union[str, UploadFile]
     terrain: Union[str, UploadFile]
     street: Union[str, UploadFile]
+    building_source: Literal["overture", "osm", "auto"] = "overture"
 
     @staticmethod
     async def _get_file_path(file: Union[str, UploadFile], directory: str, filename: str) -> str:
@@ -394,9 +403,10 @@ async def create_new_scenario(cea_project: CEAProject, scenario_form: Annotated[
             site_path = locator.get_site_polygon()
             locator.ensure_parent_folder_exists(site_path)
             site_df.to_file(site_path)
-            # Generate using zone helper
-            from cea.datamanagement.zone_helper import main as zone_helper
-            zone_helper(config)
+            # Generate using zone helper (disable host-level Overture disk cache in non-local mode)
+            config.zone_helper.source = scenario_form.building_source
+            from cea.datamanagement.zone_helper import zone_helper
+            zone_helper(locator, config, use_cache=settings.local)
 
             # Ensure that zone exists
             zone_df = geopandas.read_file(locator.get_zone_geometry())
@@ -442,11 +452,12 @@ async def create_new_scenario(cea_project: CEAProject, scenario_form: Annotated[
 
     async def create_surroundings(scenario_form, zone_df, locator):
         if scenario_form.should_generate_surroundings():
-            # Generate using surroundings helper
+            # Generate using surroundings helper (disable host-level Overture disk cache in non-local mode)
             config.surroundings_helper.buffer = scenario_form.generate_surroundings
+            config.surroundings_helper.source = scenario_form.building_source
 
-            from cea.datamanagement.surroundings_helper import main as surroundings_helper
-            surroundings_helper(config)
+            from cea.datamanagement.surroundings_helper import geometry_extractor_osm
+            geometry_extractor_osm(locator, config, use_cache=settings.local)
         elif scenario_form.user_surroundings == EMTPY_GEOMETRY:
             # Generate empty surroundings
             surroundings_df = generate_empty_surroundings(zone_df.crs)
@@ -462,6 +473,15 @@ async def create_new_scenario(cea_project: CEAProject, scenario_form: Annotated[
             surroundings_path = locator.get_surroundings_geometry()
             locator.ensure_parent_folder_exists(surroundings_path)
             surroundings_df.to_file(surroundings_path)
+            filename = _input_filename(scenario_form.user_surroundings)
+            record_input_provenance(
+                locator,
+                "surroundings",
+                surroundings_path,
+                source="user",
+                attribution="",
+                details={"filename": filename} if filename else {},
+            )
 
     def add_typology(scenario_form, zone_df, locator):
         # Only process typology if zone is not generated from OSM
@@ -550,6 +570,8 @@ async def create_new_scenario(cea_project: CEAProject, scenario_form: Annotated[
 
             async with scenario_form.get_terrain_file() as terrain_path:
                 # Ensure terrain is the same projection system
+                from osgeo import gdal
+
                 terrain = raster_to_WSG_and_UTM(terrain_path, lat, lon)
                 try:
                     driver = gdal.GetDriverByName('GTiff')
@@ -561,6 +583,16 @@ async def create_new_scenario(cea_project: CEAProject, scenario_form: Annotated[
                         terrain = None
                     driver = None
 
+                filename = _input_filename(scenario_form.terrain)
+                record_input_provenance(
+                    locator,
+                    "terrain",
+                    locator.get_terrain(),
+                    source="user",
+                    attribution="",
+                    details={"filename": filename} if filename else {},
+                )
+
     async def create_street(scenario_form, locator):
         if scenario_form.should_generate_street():
             # Run street helper
@@ -571,6 +603,15 @@ async def create_new_scenario(cea_project: CEAProject, scenario_form: Annotated[
             street_df = await scenario_form.get_street_file()
             locator.ensure_parent_folder_exists(locator.get_street_network())
             street_df.to_file(locator.get_street_network())
+            filename = _input_filename(scenario_form.street)
+            record_input_provenance(
+                locator,
+                "streets",
+                locator.get_street_network(),
+                source="user",
+                attribution="",
+                details={"filename": filename} if filename else {},
+            )
 
     with tempfile.TemporaryDirectory() as tmp:
         # Create temporary project before copying to actual scenario path
@@ -592,14 +633,35 @@ async def create_new_scenario(cea_project: CEAProject, scenario_form: Annotated[
             # Add typology to zone
             add_typology(scenario_form, zone_df, locator)
 
+            if not scenario_form.should_generate_zone():
+                zone_details: Dict[str, Any] = {}
+                zone_filename = _input_filename(scenario_form.user_zone)
+                if zone_filename:
+                    zone_details["filename"] = zone_filename
+                typology_filename = _input_filename(scenario_form.typology)
+                if typology_filename:
+                    zone_details["typology_filename"] = typology_filename
+                record_input_provenance(
+                    locator,
+                    "zone",
+                    locator.get_zone_geometry(),
+                    source="user",
+                    attribution="",
+                    details=zone_details,
+                )
+
             # Generate / Copy surroundings
             await create_surroundings(scenario_form, zone_df, locator)
 
             # Run weather helper
             async with scenario_form.get_weather_file() as weather_path:
-                config.weather_helper.weather = weather_path
-                from cea.datamanagement.weather_helper import main as weather_helper
-                weather_helper(config)
+                if isinstance(scenario_form.weather, _UploadFile) and scenario_form.weather.filename:
+                    from cea.datamanagement.weather_helper.weather_helper import copy_weather_file
+                    copy_weather_file(weather_path, locator, source_filename=scenario_form.weather.filename)
+                else:
+                    config.weather_helper.weather = weather_path
+                    from cea.datamanagement.weather_helper import main as weather_helper
+                    weather_helper(config)
 
             # Generate / Copy terrain
             await create_terrain(scenario_form, zone_df, locator)
@@ -621,6 +683,11 @@ async def create_new_scenario(cea_project: CEAProject, scenario_form: Annotated[
             shutil.move(config.scenario, new_scenario_path)
         except HTTPException as e:
             raise e from e
+        except BuildingSourceUnavailableError as e:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f'Building source unavailable: {e}',
+            ) from e
         except Exception as e:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

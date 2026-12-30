@@ -50,23 +50,24 @@ jobs:
         uses: prefix-dev/setup-pixi@v0.10.0
         with:
           cache: true
-          pixi-version: v0.72.0
+          pixi-version: v0.85.0
+          environments: test
           locked: true
 
       - name: Install CEA
-        run: pixi run pip install . --group dev
+        run: pixi run -e test pip install --no-deps --no-build-isolation .
 
       - name: Run unit tests
-        run: pixi run unittest
+        run: pixi run -e test unittest
 
       # PRs: full matrix. Push to master: ubuntu only as a post-merge safety net.
       - name: Run integration tests
         if: ${{ (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name == 'push' && matrix.os == 'ubuntu-latest') }}
-        run: pixi run integration
+        run: pixi run -e test integration
 
       - name: Collect radiation outputs for cross-OS comparison
         if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft }}
-        run: pixi run python .github/scripts/compare_radiation.py collect radiation-artifacts
+        run: pixi run -e test python .github/scripts/compare_radiation.py collect radiation-artifacts
 
       - name: Upload radiation outputs
         if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft }}
@@ -97,11 +98,11 @@ jobs:
           if-no-files-found: warn
 
   compare-radiation:
-    # Advisory: report sensor mesh / PV selection differences between OSes in the job summary
+    # Enforce identical sensor geometry across OSes; radiation Δ remains advisory in the job summary
+    # Skipped when any tests job fails, since its outputs may be incomplete
     needs: tests
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v7
 
@@ -119,4 +120,4 @@ jobs:
           path: radiation-artifacts
 
       - name: Compare radiation outputs across OSes
-        run: python .github/scripts/compare_radiation.py compare radiation-artifacts
+        run: python .github/scripts/compare_radiation.py compare radiation-artifacts --fail-on-geometry-diff

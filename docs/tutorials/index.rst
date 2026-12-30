@@ -23,7 +23,6 @@ The remaining developer how-tos have been migrated to Markdown and live under ``
 - `Variable naming in CEA <how-tos/how-to-name-variables.md>`__
 - `How to add a new script <how-tos/how-to-add-a-new-script-to-the-cea.md>`__
 - `How to test CEA <how-tos/how-to-test-the-cea.md>`__
-- `How to set up NSIS <how-tos/how-to-set-up-nsis.md>`__
 - `How to publish CEA to Zenodo <how-tos/how-to-publish-cea.md>`__
 - `How to document CEA <how-tos/how-to-document-cea.md>`__
 

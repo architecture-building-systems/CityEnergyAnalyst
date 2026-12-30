@@ -87,6 +87,7 @@ Configuration:
 - Surfaces below this threshold are excluded
 - Lower values = more panels but lower efficiency
 - Higher values = fewer panels but better performance
+- Note on sensitivity: DAYSIM's Monte Carlo sampling introduces roughly 0.2–1% run-to-run variation per sensor, so sensors sitting just above or below the hard threshold can flip selection between runs. CEA logs a note whenever sensors fall within ±2% of `annual-radiation-threshold` (reporting count and area) so boundary-sensitive results are visible.
 
 ### Tilt Angle
 

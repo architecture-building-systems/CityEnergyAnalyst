@@ -2,7 +2,6 @@ import os
 import platform
 import sys
 import time
-from itertools import repeat
 
 import pandas as pd
 import ast
@@ -25,11 +24,9 @@ import cea.inputlocator
 from cea.datamanagement.databases_verification import verify_input_geometry_zone, verify_input_geometry_surroundings
 from cea.datamanagement.utils import migrate_void_deck_data
 from cea.resources.radiation import geometry_generator
-from cea.resources.radiation.daysim import GridSize, calc_sensors_building
-from cea.resources.radiation.geometry_generator import BuildingGeometry
+from cea.resources.radiation.daysim import GridSize
 from cea.resources.radiation.main import buildings_to_simulate, read_surface_properties
 from cea.resources.radiationCRAX import CRAXModel
-from cea.utilities.parallel import vectorize
 from cea.utilities.standardize_coordinates import get_lat_lon_projected_shapefile, get_projected_coordinate_system
 
 __author__ = "Xiaoyu Wang"
@@ -281,100 +278,6 @@ def export_radiation_crax_config(config: cea.config.Configuration, output_folder
         return None
 
 
-def calc_sensors_zone_crax(building_names, locator, grid_size: GridSize, geometry_pickle_dir):
-    sensors_coords_zone = []
-    sensors_dir_zone = []
-    sensors_total_number_list = []
-    names_zone = []
-    sensors_code_zone = []
-    sensor_intersection_zone = []
-    for building_name in building_names:
-        building_geometry = BuildingGeometry.load(os.path.join(geometry_pickle_dir, 'zone', building_name))
-        # get sensors in the building
-        sensors_dir_building, \
-        sensors_coords_building, \
-        sensors_type_building, \
-        sensors_area_building, \
-        sensor_orientation_building, \
-        sensor_intersection_building = calc_sensors_building(building_geometry, grid_size)
-
-        # get the total number of sensors and store in lst
-        sensors_number = len(sensors_coords_building)
-        sensors_total_number_list.append(sensors_number)
-
-        sensors_code = ['srf' + str(x) for x in range(sensors_number)]
-        sensors_code_zone.append(sensors_code)
-
-        # get the total list of coordinates and directions to send to daysim
-        sensors_coords_zone.extend(sensors_coords_building)
-        sensors_dir_zone.extend(sensors_dir_building)
-
-        # get total list of intersections
-        sensor_intersection_zone.append(sensor_intersection_building)
-
-        # get the name of all buildings
-        names_zone.append(building_name)
-
-        # save sensors geometry result to disk
-        locator.ensure_parent_folder_exists(locator.get_radiation_metadata(building_name))
-        pd.DataFrame({'BUILDING': building_name,
-                      'SURFACE': sensors_code,
-                      'orientation': sensor_orientation_building,
-                      'intersection': sensor_intersection_building,
-                      'terrain_elevation': building_geometry.terrain_elevation,
-                      'Xcoor': [x[0] for x in sensors_coords_building],
-                      'Ycoor': [x[1] for x in sensors_coords_building],
-                      'Zcoor': [x[2] for x in sensors_coords_building],
-                      'Xdir': [x[0] for x in sensors_dir_building],
-                      'Ydir': [x[1] for x in sensors_dir_building],
-                      'Zdir': [x[2] for x in sensors_dir_building],
-                      'AREA_m2': sensors_area_building,
-                      'TYPE': sensors_type_building}).to_csv(locator.get_radiation_metadata(building_name), index=False)
-
-    return sensors_coords_zone, sensors_dir_zone, sensors_total_number_list, names_zone, sensors_code_zone, sensor_intersection_zone
-
-
-def sensor_generate_cea_daysim(building_names, locator, grid_size: GridSize, geometry_pickle_dir):
-    # calculate sensors
-    print("Calculating and sending sensor points")
-    sensors_coords_zone, \
-    sensors_dir_zone, \
-    sensors_number_zone, \
-    names_zone, \
-    sensors_code_zone, \
-    sensor_intersection_zone = calc_sensors_zone_crax(building_names, locator, grid_size, geometry_pickle_dir)
-
-    # print(f"Starting Daysim simulation for buildings: {names_zone}")
-    print(f"Total number of sensors: {len(sensors_coords_zone)}")
-
-
-def run_daysim_sensor_generate(zone_building_names, locator, settings, geometry_pickle_dir, num_processes):
-    """Generate DAYSIM radiation sensors for the selected buildings
-    (`buildings_to_simulate`), one building per chunk."""
-    list_of_building_names = buildings_to_simulate(settings, zone_building_names)
-    # get chunks of buildings to iterate
-    n_buildings_in_chunk = 1
-    chunks = [list_of_building_names[i:i + n_buildings_in_chunk] for i in
-              range(0, len(list_of_building_names), n_buildings_in_chunk)]
-
-    grid_size = GridSize(walls=settings.walls_grid, roof=settings.roof_grid)
-
-    num_chunks = len(chunks)
-
-    if num_chunks == 1:
-        sensor_generate_cea_daysim(chunks[0],
-                                   locator,
-                                   grid_size,
-                                   geometry_pickle_dir)
-    else:
-        vectorize(sensor_generate_cea_daysim, num_processes)(
-            chunks,
-            repeat(locator, num_chunks),
-            repeat(grid_size, num_chunks),
-            repeat(geometry_pickle_dir, num_chunks)
-        )
-
-
 def calulate_cea_sensor_data(locator, config):
     print("verifying geometry files")
     zone_path = locator.get_zone_geometry()
@@ -392,13 +295,12 @@ def calulate_cea_sensor_data(locator, config):
     # Ignore trees as model does not support them
     trees_df = gpd.GeoDataFrame(geometry=[], crs=zone_df.crs)
 
-    geometry_staging_location = os.path.join(locator.get_solar_radiation_folder(), "radiance_geometry_pickle")
-
-    print("Creating 3D geometry and surfaces")
-    print(f"Saving geometry pickle files in: {geometry_staging_location}")
-    # create geometrical faces of terrain and buildings
+    print("Creating 3D geometry and sensor CSVs")
+    # create geometrical faces of buildings and write sensor metadata directly without pickling
     terrain_raster = gdal.Open(locator.get_terrain())
-    architecture_wwr_df = gpd.GeoDataFrame.from_file(locator.get_building_architecture()).set_index('name')
+    architecture_wwr_df = pd.read_csv(locator.get_building_architecture()).set_index('name')
+    selected_buildings = set(buildings_to_simulate(config.radiation_crax, list(zone_df["name"])))
+    grid_size = GridSize(walls=config.radiation_crax.walls_grid, roof=config.radiation_crax.roof_grid)
 
     # create custom config to override radiation settings
     _config = cea.config.Configuration(cea.config.DEFAULT_CONFIG)
@@ -408,19 +310,18 @@ def calulate_cea_sensor_data(locator, config):
     _config.radiation.surrounding_geometry = config.radiation_crax.surrounding_geometry
     _config.radiation.neglect_adjacent_buildings = config.radiation_crax.neglect_adjacent_buildings
 
-    (geometry_terrain,
-     zone_building_names,
-     surroundings_building_names,
-     tree_surfaces) = geometry_generator.geometry_main(_config,
-                                                       zone_df,
-                                                       surroundings_df,
-                                                       trees_df,
-                                                       terrain_raster,
-                                                       architecture_wwr_df,
-                                                       geometry_staging_location)
-
-    run_daysim_sensor_generate(zone_building_names, locator, config.radiation_crax, geometry_staging_location,
-                               num_processes=config.get_number_of_processes())  # Call the provided CEA mesh generation method
+    geometry_generator.geometry_main(
+        _config,
+        zone_df,
+        surroundings_df,
+        trees_df,
+        terrain_raster,
+        architecture_wwr_df,
+        locator=locator,
+        grid_size=grid_size,
+        selected_buildings=selected_buildings,
+        generate_terrain_tin=False,
+    )
 
 
 # def post_process_radiation_files(building_names, locator):

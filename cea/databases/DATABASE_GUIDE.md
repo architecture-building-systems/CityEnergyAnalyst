@@ -17,8 +17,6 @@ This document provides detailed explanations about the CEA database structure fo
 - `IR_%`: Interest rate for annualization
 
 **Used by**:
-- `cea/analysis/lca/operation.py:56`
-- `cea/analysis/costs/system_costs.py:181`
 - `cea/demand/building_properties/building_supply_systems.py:54`
 
 ### GRID.csv (Feedstock Level)

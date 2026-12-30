@@ -1,138 +1,37 @@
-# Multi-Phase Thermal Network
+# Thermal Network Common & Phasing
 
-Module: `cea.technologies.thermal_network.common.phasing`
+## Canonical Edge Identity (`phasing.py`)
 
-## Data Model
+Each phase corresponds to one `network-name` with a complete per-phase layout (not a delta). Because each Part-1 run numbers `PIPE0`, `PIPE1`, ... independently, pipe names are unstable across phases.
+- **Key on `CanonicalEdgeId`**: sorted pair of mm-rounded endpoint coordinates from `_canonical_edge_id(geometry, precision=CANONICAL_EDGE_PRECISION)` (`3` decimals) and `_build_edge_maps(edges_gdf)`.
+- `phase_result['edge_diameters']`, `phase_result['edge_lengths']`, `sizing_decisions`, and `get_all_edges_across_phases()` (returns a sorted `list` of `CanonicalEdgeId` tuples) all use canonical IDs; writers recover display names via `edge_cid_to_name` (first-seen across phases).
+- **Upstream Part-1 handoff**: `network-layout` preserves pipe names via `_resolve_duplicate_pipe_names`; see `../../network_layout/AGENTS.md`.
 
-Each **phase** corresponds to one `network-name` (e.g. `sub1`, `sub2`, `sub3`)
-plus a completion year. A phase owns a complete per-phase layout (nodes +
-edges + connected buildings), **not** a delta from the previous phase. The
-multi-phase tool reconciles phases via `get_all_edges_across_phases()` which
-takes the union of edge IDs seen in any phase's simulation result.
+## Sunk-Infrastructure Model & Actions
 
-### Canonical Edge Identity (IMPORTANT)
+Once installed, a pipe stays in the trench forever (no downsize, no salvage/removal cost), while connected buildings can be added or removed between phases:
+- `none`: not yet installed in any prior phase (`CAPEX = 0`)
+- `install`: installed for the first time this phase (`CAPEX = full`)
+- `replace`: required DN > installed DN (`CAPEX = replace * multiplier`)
+- `keep`: required DN <= installed DN, still flowing (`CAPEX = 0`)
+- `idle`: installed earlier, zero flow this phase because downstream consumer was decommissioned (`CAPEX = 0`, `OPEX = 0`, DN preserved)
 
-Per-phase `name` columns (e.g. `PIPE0`, `PIPE1`, ...) are **NOT** stable
-across phases. Each Part-1 run numbers its pipes independently starting
-from `PIPE0`, so sub1's `PIPE1` and sub2's `PIPE1` may be **completely
-different physical pipes**, while the same physical pipe can have
-different names in each phase.
+`get_all_edges_across_phases()` unions all phases, so no separate `installed_edges_gdf` is needed. For single-phase networks (e.g. `keep-existing-pipes`), `geometry.py::remove_idle_branches` strips dead-end `NONE`-junction branches before simulation so `edges.shp` omits them.
 
-The engine must therefore key on **canonical edge id** — a sorted pair of
-mm-rounded endpoint coordinates (`CanonicalEdgeId`). Helpers:
+## Validation & Reporting Invariants
 
-- `_canonical_edge_id(geom, precision=3)` → sorted `((x0,y0),(x1,y1))` tuple
-- `_build_edge_maps(edges_gdf)` → `(name→cid, cid→name)` for one phase
-- each phase dict carries `edge_name_to_cid` and `edge_cid_to_name`
+- **Pre-flight check**: `validate_phases()` intentionally allows building reductions (no `prev_buildings ⊆ curr_buildings` check) and calls `_validate_phase_graph()` per phase to catch orphaned downstream branches when a trunk building is decommissioned.
+- **ESRI 10-character column limit**: shapefiles silently truncate longer column names (`pyogrio` only warns). Shapefile writers must use short names (`ph_intro`, `yr_intro`, `ph_last`, `yr_last`, `idle_final`, `num_repl`, `cost_USD`, `DN_final`), while CSVs use readable names (`phase_introduced`, `phase_last_seen`).
+- **Writer contracts**:
+  - `save_phasing_summary`: per-phase aggregates including `num_idle`.
+  - `save_edges_timeline_csv` / `save_nodes_timeline_csv`: per-entity timeline across phases (edges skip `action='none'` and keep DN while `idle`; nodes track `phase_introduced` / `phase_last_seen`).
+  - `save_final_network_shapefiles`: unions all ever-installed edges (including `idle_final`).
+  - `save_phase_layout_shapefiles`: includes `idle` edges from union lookup, but excludes decommissioned consumer nodes.
 
-Keyed by canonical id (not name):
-- `phase_result['edge_diameters']`
-- `phase_result['edge_lengths']`
-- `sizing_decisions`
-- `get_all_edges_across_phases` return set
+## Files & Tests
 
-Per-phase local names are recovered for display in CSV/shapefile writers
-via the `edge_cid_to_name` map on each phase. Writers use the first-seen
-name when the canonical id is shared across phases.
-
-**Upstream invariant**: `network-layout` (Part 1) preserves original pipe
-names via `_resolve_duplicate_pipe_names` — only genuine name collisions
-are renamed. A blanket re-number would break cross-phase alignment even
-at the name level (though the canonical-id keying protects against it
-downstream regardless).
-
-## Physical Model: Sunk Infrastructure
-
-**Invariant**: once a pipe is installed in any phase, it stays in the trench
-forever. No salvage value, no removal cost, no physical downsize. Connected
-buildings, however, can change freely between phases (add or remove).
-
-Consequences:
-
-- Phase-N flow simulation uses only phase N's connected set. Decommissioned
-  buildings contribute zero demand to phase N.
-- A pipe whose downstream building was decommissioned is labelled **`idle`**
-  in that phase: preserved DN, zero CAPEX, zero OPEX, still visible in the
-  timeline shapefiles so the user can see "the pipe is there, just not
-  flowing."
-- A pipe that is reactivated later (its consumer comes back) keeps the
-  originally-installed DN if demand fits, or triggers a `replace` if demand
-  grew.
-- The cost engine already computes the union of edges, so no separate
-  `installed_edges_gdf` is needed — the union via `get_all_edges_across_phases`
-  is authoritative.
-- Single-phase runs see the same thing within one layout: with network-layout
-  `keep-existing-pipes`, a departed building's pipes stay in `layout.shp`, ending in a
-  `NONE` junction. Both models call `geometry.remove_idle_branches` to drop such dead-end
-  branches before simulation, so they are neither sized nor simulated, and the
-  simulated `edges.shp` (what phasing reads) leaves them out.
-
-## Per-Phase Action Vocabulary
-
-Every edge × phase pair gets one action from:
-
-| Action | Meaning | CAPEX |
-|---|---|---|
-| `none` | edge has not been installed yet in any prior phase | 0 |
-| `install` | edge is being installed for the first time this phase | full |
-| `replace` | required DN > installed DN, replace at multiplier | replace × multiplier |
-| `keep` | required DN ≤ installed DN, pipe still flowing | 0 |
-| `idle` | installed earlier, no flow this phase (building decommissioned) | 0 |
-
-Downstream consumers that check `action` only match against `'install'` and
-`'replace'` for cost accumulation (lines 565, 882, 885, 1070 in `phasing.py`).
-New labels `'idle'` and `'keep'` fall through those checks safely.
-
-## Pre-Flight Graph Check
-
-`validate_phases()` calls `_validate_phase_graph()` per phase to catch the
-footgun where decommissioning a trunk-middle building disconnects a
-downstream branch. Error format names the orphaned consumer nodes. No check
-for chronological order via `prev_buildings ⊆ curr_buildings` — reductions
-are intentionally allowed.
-
-## Shapefile Column Name Constraints
-
-ESRI shapefiles truncate attribute names to **10 characters** silently.
-Column names in the timeline/per-phase shapefiles use short forms:
-
-- `ph_intro` / `yr_intro` — first phase the edge/node was introduced
-- `ph_last` / `yr_last` — last active phase
-- `idle_final` — 1 if the edge is idle in the final phase
-- `num_repl`, `cost_USD`, `DN_final` — pre-existing short names
-
-CSV outputs are not subject to this limit and use readable long names
-(`phase_introduced`, `phase_last_seen`, etc.). If you add new attributes to
-a shapefile writer, check the width **before** shipping — `pyogrio` only
-emits a runtime warning, it doesn't fail.
-
-## Reporting Fidelity
-
-- `save_phasing_summary` — per-phase aggregates. Has `num_idle` column for
-  transparency.
-- `save_edges_timeline_csv` — one row per (edge, phase). Iterates over
-  `sizing_decisions` (the union), skipping `action='none'` rows. DN is
-  preserved during idle phases.
-- `save_nodes_timeline_csv` — one row per unique node. Includes
-  `phase_introduced` / `phase_last_seen` so the timeline can show when a
-  building was decommissioned (backwards-compatible; readers that only look
-  at `phase_introduced` still work).
-- `save_final_network_shapefiles` — unions all edges ever installed, so
-  idle pipes are still drawn. `idle_final` attribute lets the viewer grey
-  them out.
-- `save_phase_layout_shapefiles` — per-phase shapefile includes idle edges
-  (pulled from the union geometry lookup) but NOT decommissioned consumer
-  nodes — those belong in the timeline view, not the per-phase view.
-
-## Files
-
-- `phasing.py` — everything. ~1450 lines.
-- `run_loop.py` — single-phase runner; not phasing-aware.
-- `geometry.py` — node/edge extraction; rejects duplicate node IDs (relevant
-  to Part 1 output, not Part 2b).
-
-## Tests
-
-`cea/tests/test_phasing_reductions.py` — unit tests for validation, sizing,
-and reporting under reduction scenarios. Uses synthetic phase fixtures; no
-CEA scenario required.
+- `phasing.py` — multi-phase validation, sizing, costing, and timeline/shapefile writers
+- `run_loop.py` — runner helper (`validate_and_resolve_mode(..., multi_phase=...)` branches on single- vs multi-phase and reads `config.thermal_network_phasing.sizing_strategy`)
+- `geometry.py` — node/edge extraction (rejects duplicate `NODE` and `PIPE` IDs) and `remove_idle_branches()`
+- `costs.py`, `service_priority.py`, `utils.py` — shared thermal-network cost, service priority, and utility helpers
+- `cea/tests/test_phasing_reductions.py` — synthetic-fixture unit tests (no CEA scenario required)

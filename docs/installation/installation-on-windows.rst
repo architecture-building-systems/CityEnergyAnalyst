@@ -17,15 +17,16 @@ Follow these instructions to install CEA Desktop App on Windows *(tested with Wi
 Step 2: Run CEA Desktop App
 ---------------------------
 
-#. Locate the CEA icon (usually on desktop) and double click on it
+#. Find CEA-4 Desktop in the Start menu and open it
 #. Start using CEA Dashboard
+
+The first launch needs an internet connection and several GB of free disk space, because CEA Desktop downloads the
+Python environment that runs CEA. See :doc:`desktop-environment` for where it is kept and how to remove it.
 
 Troubleshooting
 ----------------
 
-If the installer reports a failure, it also prints the tail of the CEA Desktop
-installer's own log to the Details pane, and that log persists on disk even
-after a failed install, at::
+The installer keeps a log, even after a failed install, at::
 
     %APPDATA%\CEA-4 Desktop\logs\installer.log
 

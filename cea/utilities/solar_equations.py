@@ -205,6 +205,9 @@ def get_equation_of_time(day_date):
 
 # filter sensor points with low solar potential
 
+THRESHOLD_SENSITIVITY_BAND = 0.02  # +/-2% band around annual-radiation-threshold for boundary warnings
+
+
 def filter_low_potential(radiation_sensor_path, metadata_csv_path, config):
     """
     To filter the sensor points/hours with low radiation potential.
@@ -260,6 +263,21 @@ def filter_low_potential(radiation_sensor_path, metadata_csv_path, config):
     # keep sensors above min production in sensors_rad
     max_annual_radiation = sensors_rad_sum.max().values[0]
     annual_radiation_threshold_Whperm2 = float(config.solar.annual_radiation_threshold)*1000
+    if annual_radiation_threshold_Whperm2 > 0 and not sensors_metadata.empty:
+        near_mask = (
+            (sensors_metadata["total_rad_Whm2"] - annual_radiation_threshold_Whperm2).abs()
+            <= THRESHOLD_SENSITIVITY_BAND * annual_radiation_threshold_Whperm2
+        )
+        if near_mask.any():
+            n_near = int(near_mask.sum())
+            area_near = float(sensors_metadata.loc[near_mask, "AREA_m2"].sum())
+            threshold_kwh = annual_radiation_threshold_Whperm2 / 1000.0
+            print(
+                f"Note: {n_near} sensor(s) ({area_near:.1f} m2) fall within "
+                f"+/-{int(THRESHOLD_SENSITIVITY_BAND * 100)}% of annual-radiation-threshold "
+                f"({threshold_kwh:g} kWh/m2/yr); selection of these boundary sensors is sensitive "
+                "to DAYSIM Monte Carlo noise."
+            )
     sensors_metadata_clean = sensors_metadata[sensors_metadata.total_rad_Whm2 >= annual_radiation_threshold_Whperm2]
     sensors_rad_clean = sensors_rad[sensors_metadata_clean.index.tolist()]  # keep sensors above min radiation
 

@@ -8,8 +8,6 @@ import pandas as pd
 import os
 import cea.config
 
-import libpysal.io
-
 __author__ = "Clayton Miller, Zhongming Shi"
 __copyright__ = "Copyright 2023, Architecture and Building Systems - ETH Zurich"
 __credits__ = ["Clayton Miller", "Jimeno A. Fonseca", "Daren Thomas"]
@@ -50,6 +48,8 @@ def dataframe_to_dbf(df: pd.DataFrame, dbf_path: str, specs=None) -> str:
             l = max(l, df[df.columns[i]].apply(len).max())
             specs[i] = t, l, d
 
+    import libpysal.io
+
     dbf = libpysal.io.open(dbf_path, 'w', 'dbf')
     dbf.header = list(df.columns)
     dbf.field_spec = specs
@@ -60,6 +60,8 @@ def dataframe_to_dbf(df: pd.DataFrame, dbf_path: str, specs=None) -> str:
 
 
 def dbf_to_dataframe(dbf_path, index: Optional[str] = None, cols: Optional[List[str]] = None) -> pd.DataFrame:
+    import libpysal.io
+
     dbf = libpysal.io.open(dbf_path)
 
     try:

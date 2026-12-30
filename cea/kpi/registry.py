@@ -29,7 +29,6 @@ from cea.kpi.annotations import known_providers
 from cea.kpi.calculators import columns_referenced
 from cea.kpi.exceptions import KPIDefinitionError
 from cea.kpi.schema import KPIDefinition, KPIDefinitionFile
-from cea.kpi.units import UNIT_PARAMETER
 from cea.utilities.fingerprint import hash_payload
 
 __author__ = "Zhongming Shi"
@@ -43,6 +42,13 @@ __status__ = "Production"
 
 _DEFINITIONS_DIR = Path(__file__).parent / "definitions"
 _SCHEMAS_PATH = Path(__file__).parents[1] / "schemas.yml"
+
+# Retired KPI ids -> the KPI that replaced them, so saved canvas cards keep working. Resolve
+# with :func:`get_kpi` wherever an id is looked up; aliases are not in the registry, so the
+# picker does not list them.
+KPI_ALIASES: dict[str, str] = {
+    "final_energy.solar_share_pct": "final_energy.pv_generation_to_load_pct",
+}
 
 _cached_registry: dict[str, KPIDefinition] | None = None
 _cached_schemas: dict | None = None
@@ -100,6 +106,12 @@ def _load() -> dict[str, KPIDefinition]:
                 hash_payload(kpi.model_dump(mode="python")),
             )
             registry[kpi.id] = kpi
+    for alias, target in KPI_ALIASES.items():
+        if alias in registry or target not in registry:
+            raise KPIDefinitionError(
+                f"KPI alias '{alias}' -> '{target}': the alias must be retired "
+                f"and its target defined"
+            )
     return registry
 
 
@@ -113,10 +125,6 @@ def _validate_one(
         raise KPIDefinitionError(
             f"{kpi.id}: annotation '{kpi.annotation}' is not a provider in "
             f"cea/kpi/annotations.py (known: {sorted(known_providers())})"
-        )
-    if UNIT_PARAMETER in kpi.source.parameters:
-        raise KPIDefinitionError(
-            f"{kpi.id}: parameter name '{UNIT_PARAMETER}' is reserved for the display unit"
         )
     if kpi.source.locator not in locator_methods:
         raise KPIDefinitionError(
@@ -166,6 +174,15 @@ def _locator_method_names() -> set[str]:
         for name in dir(InputLocator)
         if not name.startswith("_") and callable(getattr(InputLocator, name))
     }
+
+
+def get_kpi(kpi_id: str) -> KPIDefinition:
+    """Resolve ``KPI_ALIASES`` and return the matching :class:`KPIDefinition`."""
+    canonical_id = KPI_ALIASES.get(kpi_id, kpi_id)
+    registry = load_registry()
+    if canonical_id not in registry:
+        raise KPIDefinitionError(f"unknown KPI id '{kpi_id}'")
+    return registry[canonical_id]
 
 
 def kpis_for_feature(feature: str) -> Iterable[KPIDefinition]:

@@ -137,18 +137,22 @@ Dependency Categories
 5. Development Tools (Pixi-Only)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Location**: ``[tool.pixi.dependencies]`` ONLY
+**Location**: ``[tool.pixi.feature.dev.dependencies]`` (merged into the ``default`` Pixi environment)
 
-**Rationale**: Development and build tools not needed for runtime:
+**Rationale**: Development and build tools not needed in CI (``test``) or runtime/Docker (``prod``):
 
 **Examples**:
 
 .. code-block:: toml
 
+   [tool.pixi.feature.dev.dependencies]
    # Development tools (pixi-only)
    notebook = "*"
    pixi-pycharm = ">=0.0.8,<0.0.9"  # for pycharm support
-   rattler-build = "*"               # for conda package building
+   uv = "*"
+
+   [tool.pixi.feature.dev.pypi-dependencies]
+   cityenergyanalyst = { path = ".", editable = true }
 
 How Pixi Resolves Dependencies
 ------------------------------
@@ -290,11 +294,20 @@ The dependency configuration is organized as follows:
    cvxopt = "*"  # For wntr
    fiona = "*"
    gdal = "*"
-   
+
+   [tool.pixi.feature.dev.dependencies]
    # Development tools (pixi-only)
    notebook = "*"
    pixi-pycharm = ">=0.0.8,<0.0.9"
-   rattler-build = "*"
+   uv = "*"
+
+   [tool.pixi.feature.dev.pypi-dependencies]
+   cityenergyanalyst = { path = ".", editable = true }
+
+   [tool.pixi.environments]
+   default = { features = ["dev"], solve-group = "default" }
+   test = { features = ["test"], solve-group = "default" }
+   prod = { features = [], solve-group = "default" }
 
 Benefits of This Approach
 -------------------------

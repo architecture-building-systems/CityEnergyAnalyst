@@ -1,6 +1,6 @@
 # Guidelines for LLMs
 
-**Creating new documentation for agents (e.g. AGENTS.md` or `CLAUDE.md`)**:
+**Creating new documentation for agents (e.g. `AGENTS.md` or `CLAUDE.md`)**:
 - **Always** create context-specific documentation as `AGENTS.md` (not `CLAUDE.md`)
 - **Always** symlink the new `AGENTS.md` file as `CLAUDE.md` in the same directory
 - **Don't create AGENTS.md in every directory** - Only create when the directory contains complex patterns that aren't obvious from code
@@ -23,7 +23,8 @@
 
 **Updating existing agent documentation**:
 - **IMPORTANT**: When a code change makes AGENTS.md content in that directory inaccurate (a documented pattern, gotcha, limitation, or API changed) — or introduces a new pattern/gotcha as non-obvious as what's already there — update AGENTS.md in the same change: fix or remove what's now wrong, add what's now missing.
-- **Never add**: status/progress notes, "completed features" checklists, changelog entries, or time/scope estimates. That's PR-description content — it goes stale immediately and isn't actionable guidance.
+- **Never add**: status/progress notes, "completed features" checklists, changelog entries, time/scope estimates, or GitHub issue/PR references. Keep AGENTS.md self-contained; put lasting architectural decisions and rationale in `docs/developer/` and link the local doc instead.
+- **Don't commit planning documents** (`*-plan.md`, design notes, implementation checklists) anywhere in the repo, including `docs/`. Put proposals in a GitHub issue before the work, implementation decisions in the PR description, and only lasting rules in AGENTS.md or `docs/`.
 - **Create comprehensive user documentation** - When detailed explanations are needed, create proper documentation in `docs/` with sections, examples, and context for human readers. AGENTS.md should remain concise LLM reference only
 
 **Code quality directives**:
@@ -34,6 +35,7 @@
     - The abstraction obscures rather than clarifies intent
     - It would be clearer to just write inline
   - **Rule of thumb**: If the helper function is shorter/simpler than its call sites, don't extract it
+  - **Exception — physics equations**: a short, named physics/engineering formula with units and citations is *not* a trivial wrapper; keep it as a standalone auditable function.
 ---
 ## Project Overview
 
@@ -52,7 +54,35 @@ City Energy Analyst (CEA) - Urban building energy simulation platform for low-ca
   of these two contexts it was designed for, and flag the tradeoff rather than silently picking
   whichever is simplest to implement. See `cea/interfaces/dashboard/AGENTS.md` for the concrete
   patterns this leads to (statelessness, pull-over-push, avoiding unbounded I/O per request).
+- **Core CEA is the simulation engine; dashboard/API layer owns application workflows and UI state**:
+  treat `cea/` (CLI, `cea.api`, simulation and data-prep modules) as a headless simulation and
+  data-processing library. Keep application-level business logic, interactive workflows, and
+  client-facing state in `cea/interfaces/dashboard/` (or in frontend clients, keeping the API
+  frontend-agnostic). Before building a feature, decide its layer first:
+  - **Core CEA**: only add modules, `cea/scripts.yml` entries, `cea/config.py` parameters, or
+    `InputLocator` paths when they serve a standalone CLI, Python library, or simulation data
+    contract—with no UI widget, layout, or frontend workflow assumptions.
+  - **Dashboard / API layer**: own endpoints for interactive editors, fast CRUD mutations (use
+    REST routes, not `cea-worker` jobs), workspace state/sidecars (editor locks, canvas layouts,
+    API caches), and client-facing metadata (tooltips, pickers, error payloads). Do not default
+    to exposing a core script as a generic dashboard tool when the right flow is a dedicated
+    endpoint/editor that invokes the core primitive in the background (e.g. a weather endpoint
+    running `weather-helper`).
+  - **Do not extend existing leaks**: existing exceptions in core `cea/` (such as UI sidecars in
+    `InputLocator`, `archetype_lock.py`, UI metadata/caching in `cea/kpi/`, or dashboard-only
+    `pathway_*_job.py` wrappers in `cea/scripts.yml`) are legacy—do not copy those patterns for
+    new features.
+  - See `docs/developer/core-vs-dashboard-architecture.md` for full layer criteria and tradeoffs.
+- **Separate auditable physics from scenario orchestration**: most CEA users and contributors are domain engineers auditing physical models, while software engineers own workflow composition and scenario orchestration. Isolate physics/engineering calculations (thermodynamics, heat transfer, hydraulics, fluid properties, solar/building physics, equations) into pure functions/modules that take explicit physical quantities (scalars/arrays with units) and have no `Configuration`, `InputLocator`, or disk I/O. Document formulas, units, valid ranges, and verified references per `docs/developer/documenting-physics/docstring-specification.md` (reference pattern: `cea/technologies/thermal_network/physics/`).
+
+## Commits & Pull Requests
+
+Follow `CONTRIBUTING.md` when branching, committing, or opening PRs. Key repo rules:
+- Branch from `master`; PRs are **squash-merged**, so the PR title becomes the permanent commit subject (plain imperative sentence, e.g. `Handle empty weather files`, no `feat:`/`fix:` prefix).
+- Run `pixi run lint` and `pixi run unittest` before opening a PR that touches Python code; keep PRs single-scope and avoid unrelated `pixi.lock` churn.
+- When drafting a PR description (including via `gh` or MCP tools, which bypass GitHub's template auto-fill), read and follow `.github/pull_request_template.md` — fill every section concisely and report exact test commands and results.
+- When working as an AI agent, follow "Using AI tools" in `CONTRIBUTING.md`: get the human's review before each commit, push, PR or comment, and disclose in `## AI use` which tool was used and for what.
 
 ## Environment Setup
 
-See `pyproject.toml` for the `setup-dev` and `cea` pixi tasks, and `Dockerfile` for the container build.
+See `pyproject.toml` for pixi tasks (`unittest`, `integration`, `lint`, `build-wheel`), environments (`default` for dev with editable CEA, `test` for CI, `prod` for Docker/runtime), and the `cea` CLI entry point (`[project.scripts]`), and `Dockerfile` for the container build.
