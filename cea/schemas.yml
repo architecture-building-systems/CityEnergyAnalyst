@@ -16340,90 +16340,45 @@ get_radiation_building:
         type: float
         unit: '[kWh]'
         min: 0.0
-      roofs_top_m2:
-        description: roof top area
-        type: float
-        unit: '[m2]'
-        min: 0.0
       walls_east_kW:
         description: solar incident on the east facing facades excluding windows
         type: float
         unit: '[kWh]'
-        min: 0.0
-      walls_east_m2:
-        description: area of the east facing facades excluding windows
-        type: float
-        unit: '[m2]'
         min: 0.0
       walls_north_kW:
         description: solar incident on the north facing facades excluding windows
         type: float
         unit: '[kWh]'
         min: 0.0
-      walls_north_m2:
-        description: area of the north facing facades excluding windows
-        type: float
-        unit: '[m2]'
-        min: 0.0
       walls_south_kW:
         description: solar incident on the south facing facades excluding windows
         type: float
         unit: '[kWh]'
-        min: 0.0
-      walls_south_m2:
-        description: area of the south facing facades excluding windows
-        type: float
-        unit: '[m2]'
         min: 0.0
       walls_west_kW:
         description: solar incident on the west facing facades excluding windows
         type: float
         unit: '[kWh]'
         min: 0.0
-      walls_west_m2:
-        description: area of the south facing facades excluding windows
-        type: float
-        unit: '[m2]'
-        min: 0.0
       windows_east_kW:
         description: solar incident on windows on the south facing facades
         type: float
         unit: '[kWh]'
-        min: 0.0
-      windows_east_m2:
-        description: window area on the east facing facades
-        type: float
-        unit: '[m2]'
         min: 0.0
       windows_north_kW:
         description: solar incident on windows on the south facing facades
         type: float
         unit: '[kWh]'
         min: 0.0
-      windows_north_m2:
-        description: window area on the north facing facades
-        type: float
-        unit: '[m2]'
-        min: 0.0
       windows_south_kW:
         description: solar incident on windows on the south facing facades
         type: float
         unit: '[kWh]'
         min: 0.0
-      windows_south_m2:
-        description: window area on the south facing facades
-        type: float
-        unit: '[m2]'
-        min: 0.0
       windows_west_kW:
         description: solar incident on windows on the west facing facades
         type: float
         unit: '[kWh]'
-        min: 0.0
-      windows_west_m2:
-        description: window area on the west facing facades
-        type: float
-        unit: '[m2]'
         min: 0.0
   used_by:
   - demand

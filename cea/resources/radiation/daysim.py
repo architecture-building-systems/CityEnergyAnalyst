@@ -21,7 +21,8 @@ __status__ = "Production"
 from pyarrow import feather
 
 from cea.constants import HOURS_IN_YEAR
-from cea.resources.radiation.geometry_generator import BuildingGeometry, SURFACE_TYPES, SURFACE_DIRECTION_LABELS
+from cea.resources.radiation.geometry_generator import BuildingGeometry, SURFACE_TYPES
+from cea.resources.radiation.surface_areas import SURFACE_DIRECTION_LABELS
 from cea.resources.utils import get_radiation_bin_path
 
 if TYPE_CHECKING:
@@ -348,6 +349,8 @@ def write_sensor_results(sensor_data_path, sensor_values):
 
 def write_aggregated_results(building_name, sensor_values: pd.DataFrame, locator: InputLocator, date,
                              geometry: pd.DataFrame | None = None):
+    """Write the hourly radiation [kW] per surface group. Areas are constant over the year, so they are left out here:
+    use ``cea.resources.radiation.surface_areas.read_surface_areas`` to get them."""
     # Get sensor properties
     if geometry is None:
         geometry = pd.read_csv(locator.get_radiation_metadata(building_name)).set_index('SURFACE')
@@ -370,16 +373,9 @@ def write_aggregated_results(building_name, sensor_values: pd.DataFrame, locator
     sensor_values_kw = sensor_values.multiply(geometry['AREA_m2'], axis="index") / 1000
     data = sensor_values_kw.groupby(group_dict).sum().T.add_suffix('_kW')
 
-    # TODO: Remove total sensor area information from output. Area information is repeated over rows.
-    # Add area to data
-    area = geometry['AREA_m2'].groupby(group_dict).sum().add_suffix('_m2')
-    for col, val in area.items():
-        data[col] = val
-
     # Add missing surfaces to output
     for surface in sorted(missing_labels):
         data[f"{surface}_kW"] = 0.0
-        data[f"{surface}_m2"] = 0.0
 
     # Round values and add date index
     data = data.round(2)

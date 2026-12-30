@@ -52,17 +52,6 @@ from cea.utilities.standardize_coordinates import (get_lat_lon_projected_shapefi
                                                    crs_to_epsg)
 
 SURFACE_TYPES = ['walls', 'windows', 'roofs', 'undersides']
-SURFACE_DIRECTION_LABELS = {'windows_east',
-                            'windows_west',
-                            'windows_south',
-                            'windows_north',
-                            'walls_east',
-                            'walls_west',
-                            'walls_south',
-                            'walls_north',
-                            'roofs_top',
-                            'undersides_bottom',
-                            }
 
 
 def identify_surfaces_type(occface_list: List[TopoDS_Face]) -> Tuple[List[TopoDS_Face], 

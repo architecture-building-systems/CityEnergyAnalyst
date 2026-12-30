@@ -74,8 +74,8 @@ Use the all-zero combination only for testing or QA, for example to confirm that
 For each building `BXXX`, the feature generates:
 
 **Radiation building file**: `{scenario}/outputs/data/solar-radiation/BXXX_radiation.csv`
-- Hourly solar radiation values (W/m²) for every surface point
-- 8,760 hours × surface points matrix
+- Hourly solar radiation (kW) per surface group (e.g. `walls_north_kW`, `roofs_top_kW`)
+- Surface areas are not repeated here: sum `AREA_m2` per `TYPE` and `orientation` in the metadata file below. Files from older CEA versions also contain `_m2` columns and remain supported
 
 **Radiation metadata file**: `{scenario}/outputs/data/solar-radiation/BXXX_geometry.csv`
 - Surface properties (area, orientation, tilt)

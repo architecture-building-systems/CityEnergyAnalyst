@@ -4,6 +4,7 @@ import os
 import pandas as pd
 
 from cea.plots.base import PlotBase
+from cea.resources.radiation.surface_areas import read_surface_areas
 
 """
 Implements py:class:`cea.plots.SolarPotentialPlotBase` as a base class for all plots in the category "solar-potential"
@@ -83,13 +84,13 @@ class SolarPotentialPlotBase(PlotBase):
                 lambda x: x / normalizatioon_factor if x.name in analysis_fields else x)
         elif self.normalization == "surface area":
             for energy, area in zip(analysis_fields, analysis_fields_area):
-                if data_processed[area][0] > 0.0:
+                if data_processed[area].iloc[0] > 0.0:
                     data_processed[energy] = data_processed[energy] / data_processed[area]
         return data_processed
 
     def add_solar_fields(self, df1, df2):
         """Add the demand analysis fields together - use this in reduce to sum up the summable parts of the dfs"""
-        fields = self.solar_analysis_fields + self.solar_analysis_fields_area
+        fields = self.solar_analysis_fields
         df1[fields] = df2[fields] + df1[fields]
         return df1
 
@@ -109,6 +110,11 @@ class SolarPotentialPlotBase(PlotBase):
         input_data_aggregated_kW = functools.reduce(self.add_solar_fields,
                                                     (pd.read_csv(self.locator.get_radiation_building(building), parse_dates=["Date"])
                                                      for building in self.buildings)).set_index('Date')
+
+        # Areas are constant over the year, so add the total of all buildings to every hour
+        total_areas = sum(read_surface_areas(self.locator, building) for building in self.buildings)
+        for field in self.solar_analysis_fields_area:
+            input_data_aggregated_kW[field] = total_areas[field]
 
         # Fix for TMY weather
         if len(input_data_aggregated_kW.index.year.unique() > 1):

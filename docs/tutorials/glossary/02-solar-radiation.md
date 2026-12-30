@@ -26,23 +26,14 @@ Files in this category: **4**
 |----------|-------------|------|------|--------|
 | `Date` | Date and time in hourly steps | date | `NA` | YYYY-MM-DD |
 | `roofs_top_kW` | solar incident on the roof tops | float | `[kWh]` | {0.0...n} |
-| `roofs_top_m2` | roof top area | float | `[m2]` | {0.0...n} |
 | `walls_east_kW` | solar incident on the east facing facades excluding windows | float | `[kWh]` | {0.0...n} |
-| `walls_east_m2` | area of the east facing facades excluding windows | float | `[m2]` | {0.0...n} |
 | `walls_north_kW` | solar incident on the north facing facades excluding windows | float | `[kWh]` | {0.0...n} |
-| `walls_north_m2` | area of the north facing facades excluding windows | float | `[m2]` | {0.0...n} |
 | `walls_south_kW` | solar incident on the south facing facades excluding windows | float | `[kWh]` | {0.0...n} |
-| `walls_south_m2` | area of the south facing facades excluding windows | float | `[m2]` | {0.0...n} |
 | `walls_west_kW` | solar incident on the west facing facades excluding windows | float | `[kWh]` | {0.0...n} |
-| `walls_west_m2` | area of the south facing facades excluding windows | float | `[m2]` | {0.0...n} |
 | `windows_east_kW` | solar incident on windows on the south facing facades | float | `[kWh]` | {0.0...n} |
-| `windows_east_m2` | window area on the east facing facades | float | `[m2]` | {0.0...n} |
 | `windows_north_kW` | solar incident on windows on the south facing facades | float | `[kWh]` | {0.0...n} |
-| `windows_north_m2` | window area on the north facing facades | float | `[m2]` | {0.0...n} |
 | `windows_south_kW` | solar incident on windows on the south facing facades | float | `[kWh]` | {0.0...n} |
-| `windows_south_m2` | window area on the south facing facades | float | `[m2]` | {0.0...n} |
 | `windows_west_kW` | solar incident on windows on the west facing facades | float | `[kWh]` | {0.0...n} |
-| `windows_west_m2` | window area on the west facing facades | float | `[m2]` | {0.0...n} |
 
 ---
 
