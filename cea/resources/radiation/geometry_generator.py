@@ -24,7 +24,6 @@ from OCC.Core.IntCurvesFace import IntCurvesFace_ShapeIntersector
 from OCC.Core.gp import gp_Pnt, gp_Lin, gp_Ax1, gp_Dir
 from osgeo import osr, gdal
 from py4design import urbangeom
-from scipy.spatial import Delaunay
 from shapely import STRtree, box as shapely_box
 from typing import TYPE_CHECKING, List, Tuple, Literal
 
@@ -33,6 +32,13 @@ import cea.config
 import cea.inputlocator
 import cea.utilities.parallel
 from cea.datamanagement.utils import resolve_enclosed_floors_ag, resolve_void_height
+from cea.resources.radiation.terrain_tin import (
+    DEFAULT_TERRAIN_MAX_ERROR_M,
+    RTINHierarchy,
+    RTINView,
+    build_rtin_hierarchy,
+    generate_terrain_tin,
+)
 
 if TYPE_CHECKING:
     import geopandas as gpd
@@ -831,9 +837,12 @@ def calc_intersection_face_solid(potentially_intersecting_solid: TopoDS_Solid,
 
 
 class ElevationMap(object):
-    __slots__ = ['elevation_map', 'x_coords', 'y_coords', 'x_size', 'y_size', 'nodata']
+    __slots__ = ['elevation_map', 'x_coords', 'y_coords', 'x_size', 'y_size', 'nodata', 'max_error',
+                 '_rtin_hierarchy', '_rtin_view']
 
-    def __init__(self, elevation_map, x_coords, y_coords, x_size, y_size, nodata=None):
+    def __init__(self, elevation_map, x_coords, y_coords, x_size, y_size, nodata=None,
+                 max_error: float = DEFAULT_TERRAIN_MAX_ERROR_M,
+                 _rtin_view: RTINView | None = None):
         self.elevation_map = elevation_map
         self.x_coords = x_coords
         self.y_coords = y_coords
@@ -842,9 +851,12 @@ class ElevationMap(object):
         self.y_size = y_size
 
         self.nodata = nodata
+        self.max_error = float(max_error)
+        self._rtin_hierarchy: RTINHierarchy | None | bool = False
+        self._rtin_view: RTINView | None | bool = _rtin_view if _rtin_view is not None else False
 
     @classmethod
-    def read_raster(cls, raster):
+    def read_raster(cls, raster, max_error: float = DEFAULT_TERRAIN_MAX_ERROR_M):
         band = raster.GetRasterBand(1)
         nodata = band.GetNoDataValue()
 
@@ -859,7 +871,23 @@ class ElevationMap(object):
         x_coords = np.arange(start=0, stop=x) * x_size + upper_left_x + (x_size / 2)  # add half the cell size
         y_coords = np.arange(start=0, stop=y) * y_size + upper_left_y + (y_size / 2)  # to centre the point
 
-        return cls(a, x_coords, y_coords, x_size, y_size, nodata)
+        return cls(a, x_coords, y_coords, x_size, y_size, nodata, max_error=max_error)
+
+    def _get_rtin_hierarchy(self) -> RTINHierarchy | None:
+        if self._rtin_hierarchy is False:
+            self._rtin_hierarchy = build_rtin_hierarchy(self.elevation_map, self.valid_samples())
+        return self._rtin_hierarchy
+
+    def _get_rtin_view(self) -> RTINView | None:
+        if self._rtin_view is False:
+            hierarchy = self._get_rtin_hierarchy()
+            if hierarchy is None:
+                self._rtin_view = None
+            else:
+                self._rtin_view = RTINView.from_hierarchy(
+                    hierarchy, self.max_error, self.x_coords[0], self.y_coords[0], self.elevation_map
+                )
+        return self._rtin_view
 
     def get_elevation_map_from_geometry(self, geometry, extra_points=3):
         minx, miny, maxx, maxy = geometry.bounds
@@ -884,7 +912,23 @@ class ElevationMap(object):
         new_x_coords = self.x_coords[x_start:x_end + 1]
         new_y_coords = self.y_coords[y_start:y_end + 1]
 
-        return ElevationMap(new_elevation_map, new_x_coords, new_y_coords, self.x_size, self.y_size, self.nodata)
+        parent_view = self._get_rtin_view()
+        cropped_view = None
+        if parent_view is not None:
+            c1_rel = x_start + new_elevation_map.shape[1] - 1
+            r1_rel = y_start + new_elevation_map.shape[0] - 1
+            cropped_view = parent_view.crop(x_start, c1_rel, y_start, r1_rel, self.elevation_map)
+
+        return ElevationMap(
+            new_elevation_map,
+            new_x_coords,
+            new_y_coords,
+            self.x_size,
+            self.y_size,
+            self.nodata,
+            max_error=self.max_error,
+            _rtin_view=cropped_view,
+        )
 
     def valid_samples(self) -> np.ndarray:
         """Boolean mask of the raster samples that hold an elevation, i.e. are neither nodata nor NaN."""
@@ -894,110 +938,55 @@ class ElevationMap(object):
         return valid
 
     def generate_tin(self, tolerance=1e-6) -> np.ndarray:
-        """generates a triangle mesh of the terrain from the elevation raster map.
+        """Generate an error-bounded adaptive triangle mesh of the terrain from the elevation raster.
 
-        Cells with four valid corners are split along the fixed ``(1, 0)-(0, 1)`` diagonal that
-        `elevation_at_point` interpolates on, in row-major order. Cells touching nodata/NaN are bridged by
-        `_triangulate_gaps`, whose triangles follow those of the valid cells.
+        Uses a deterministic Right-Triangulated Irregular Network (RTIN) binary triangle tree bounded
+        by ``self.max_error`` [m], extended one level below unit grid cells so curved cells split
+        symmetrically into 4 triangles meeting at the cell centre ``mean(z00, z10, z01, z11)``. Cells
+        touching ``nodata``/NaN are bridged deterministically by Delaunay gap triangulation.
 
-        :param tolerance: The minimal surface area of each triangulated face.
-            Any faces smaller than or equal to the tolerance will be deleted. Defaults to `1e-6`.
+        :param tolerance: The minimal surface area [m²] of each triangulated face.
+            Any faces smaller than or equal to the tolerance will be deleted. Defaults to ``1e-6``.
         :type tolerance: float, optional
-        :return: array of shape (number of triangles, 3 vertices, xyz) with vertices wound anticlockwise
+        :return: array of shape ``(n_triangles, 3, 3)`` with vertices wound anticlockwise
             seen from above, i.e. with upward normals.
         :rtype: np.ndarray
         """
-        ncols = self.elevation_map.shape[1]
-        valid = self.valid_samples()
-        full_cells = valid[:-1, :-1] & valid[:-1, 1:] & valid[1:, :-1] & valid[1:, 1:]
-
-        # vertices are handled as flat indices into the raster: row * ncols + col
-        row, col = np.nonzero(full_cells)
-        c00 = row * ncols + col
-        c10, c01, c11 = c00 + 1, c00 + ncols, c00 + ncols + 1
-        vertices = np.stack([c00, c10, c01, c10, c11, c01], axis=1).reshape(-1, 3)
-        if not valid.all():
-            vertices = np.concatenate([vertices, self._triangulate_gaps(valid, full_cells)])
-
-        x, y = np.meshgrid(self.x_coords, self.y_coords)
-        points = np.stack([x, y, self.elevation_map], axis=-1).astype(float).reshape(-1, 3)
-        triangles = points[vertices]
-
-        normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
-        downward = normals[:, 2] < 0
-        triangles[downward] = triangles[downward][:, [0, 2, 1]]
-
-        return triangles[0.5 * np.linalg.norm(normals, axis=1) > tolerance]
-
-    def _triangulate_gaps(self, valid: np.ndarray, full_cells: np.ndarray) -> np.ndarray:
-        """Triangles bridging the nodata gaps inside the convex hull of the valid samples.
-
-        Every fully valid cell is a pair of triangles in any Delaunay triangulation of the samples (no other
-        sample lies within its circumcircle), so dropping those pairs leaves exactly the gaps, sharing their
-        edges with the cells that `generate_tin` splits itself.
-
-        Samples around a gap are often cocircular too, which would leave the choice of triangles to
-        floating-point tie-breaking that differs between platforms. A fixed, tiny shift of the samples (used to
-        choose the triangles only, not in their coordinates) settles those ties the same way everywhere.
-
-        :return: flat raster indices of the triangle vertices, shape (number of triangles, 3)
-        """
-        row, col = np.nonzero(valid)
-        if len(row) < 3:
-            return np.empty((0, 3), dtype=int)
-
-        cell_size = np.abs([self.x_size, self.y_size])
-        samples = np.stack([col, row], axis=1) * (cell_size / cell_size.max())
-        samples += np.random.RandomState(0).uniform(-1e-4, 1e-4, samples.shape)
-        # sorted, since the order of simplices is not guaranteed either
-        simplices = np.sort(Delaunay(samples).simplices, axis=1)
-        simplices = simplices[np.lexsort(simplices.T[::-1])]
-
-        r, c = row[simplices], col[simplices]
-        r_min, c_min = r.min(axis=1), c.min(axis=1)
-        within_one_cell = (np.ptp(r, axis=1) == 1) & (np.ptp(c, axis=1) == 1)
-        in_full_cell = within_one_cell.copy()
-        in_full_cell[within_one_cell] = full_cells[r_min[within_one_cell], c_min[within_one_cell]]
-        # samples in line on the hull only form a triangle because of the shift
-        in_line = ((c[:, 1] - c[:, 0]) * (r[:, 2] - r[:, 0]) == (c[:, 2] - c[:, 0]) * (r[:, 1] - r[:, 0]))
-
-        keep = ~in_full_cell & ~in_line
-        return r[keep] * valid.shape[1] + c[keep]
+        return generate_terrain_tin(
+            self.elevation_map,
+            self.x_coords,
+            self.y_coords,
+            self.x_size,
+            self.y_size,
+            self.valid_samples(),
+            self._get_rtin_hierarchy(),
+            max_error=self.max_error,
+            min_area=tolerance,
+        )
 
     def elevation_at_point(self, x: float, y: float) -> float | None:
-        """The terrain elevation at (x, y), found directly by indexing the regular raster grid.
+        """The terrain elevation [m] at ``(x, y)`` on the global adaptive RTIN surface.
 
-        (x, y) is linearly interpolated within whichever of its cell's two triangles contains it, so the result
-        lies on the surface made by `generate_tin`, which splits cells along the same *fixed* diagonal. Do not
-        replace either with a Delaunay triangulation of the raster: the corners of a regular cell are cocircular,
-        so both diagonals are equally valid and the choice comes down to floating-point tie-breaking that differs
-        across platforms, shifting whole buildings vertically (see #4080).
+        Descends the exact same deterministic RTIN + 4-triangle centre-point tree that `generate_tin`
+        emits (including when called on a cropped `ElevationMap` produced by
+        `get_elevation_map_from_geometry`), so building and tree footprint bases always sit flush on
+        the Radiance terrain mesh without platform-dependent Delaunay tie-breaking (see #4080, #4180).
 
-        The diagonal does not follow the terrain's actual shape, so on steep terrain it is only an approximation
-        of the surface within the cell: the two possible diagonals of one cell can disagree by roughly 0.1-2m at
-        gentle (~2%) slopes, but by tens of metres at steep (>30%) ones. A finer terrain raster narrows that gap.
-
-        :return: the elevation at (x, y), or ``None`` if (x, y) falls outside the grid or its cell touches
-            nodata -- the caller should fall back to `generate_tin` + `calc_intersection` in that case.
+        :return: the elevation at ``(x, y)``, or ``None`` if ``(x, y)`` falls outside the grid or its
+            cell touches ``nodata`` -- the caller should fall back to `generate_tin` + `calc_intersection`
+            in that case.
         """
-        fx = (x - self.x_coords[0]) / self.x_size
-        fy = (y - self.y_coords[0]) / self.y_size
-        col, row = math.floor(fx), math.floor(fy)
-        if not (0 <= col < len(self.x_coords) - 1 and 0 <= row < len(self.y_coords) - 1):
+        view = self._get_rtin_view()
+        if view is None:
             return None
-        corners = {(0, 0): self.elevation_map[row, col], (1, 0): self.elevation_map[row, col + 1],
-                  (0, 1): self.elevation_map[row + 1, col], (1, 1): self.elevation_map[row + 1, col + 1]}
-        if any(np.isnan(z) or (self.nodata is not None and z == self.nodata) for z in corners.values()):
-            return None
-        tx, ty = fx - col, fy - row
-        # the fixed diagonal runs from (1, 0) to (0, 1)
-        triangle = ((0, 0), (1, 0), (0, 1)) if tx + ty <= 1 else ((1, 0), (1, 1), (0, 1))
-        (u0, v0), (u1, v1), (u2, v2) = triangle
-        z0, z1, z2 = (corners[p] for p in triangle)
-        denom = (v1 - v2) * (u0 - u2) + (u2 - u1) * (v0 - v2)
-        w0 = ((v1 - v2) * (tx - u2) + (u2 - u1) * (ty - v2)) / denom
-        w1 = ((v2 - v0) * (tx - u2) + (u0 - u2) * (ty - v2)) / denom
-        return float(w0 * z0 + w1 * z1 + (1 - w0 - w1) * z2)
+        return view.elevation_at(
+            x,
+            y,
+            self.elevation_map,
+            float(self.x_size),
+            float(self.y_size),
+            self.nodata,
+        )
 
 
 def standardize_coordinate_systems(zone_df, surroundings_df, trees_df, terrain_raster):
