@@ -51,6 +51,6 @@ Several existing modules in core `cea/` predate this boundary and remain until r
 - Dashboard-only job wrappers (`cea/datamanagement/district_pathways/pathway_*_job.py`) and `[pathway-state-*]` config sections.
 - Client-driven features and UI layers in core directories (UI metadata, annotations, display units, and caching inside `cea/kpi/`; `cea/datamanagement/archetype_lock.py`; legacy dashboard CRUD in `cea/plots/__init__.py`).
 - Workspace/UI sidecar paths in `cea/inputlocator.py` (`get_canvas_*`, `get_kpi_*`, `get_archetype_lock_file`).
-- Frontend-styled HTML error cards and `config._feature_label` coupling in `cea/visualisation/special/_error_html.py`.
+- Frontend-styled HTML error cards in `cea/visualisation/special/_error_html.py` and `config._feature_label` coupling between `cea/interfaces/dashboard/lib/plot_dispatch.py` and `cea/visualisation/special/` plot modules (e.g. `energy_sankey.py`).
 
 Do not copy these patterns for new features; follow the layer rules above instead.
