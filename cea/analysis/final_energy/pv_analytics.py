@@ -71,13 +71,16 @@ def calc_pv_analytics_by_period(df: pd.DataFrame, period: str) -> Optional[pd.Da
 
     :param df: hourly rows: ``date``, ``generation_kWh``, ``load_kWh``
     :param period: one of ``PV_ANALYTICS_PERIODS``
-    :return: one row per period, with ``hour_start`` / ``hour_end`` (positions in ``df``);
-        ``None`` for no rows
+    :return: one row per period, with ``hour_start`` / ``hour_end`` (positions in ``df``)
+        and, for hourly and daily, ``date`` (the period's first timestamp, since the labels count
+        from the start of ``df``, not of the year); ``None`` for no rows
     """
     if df is None or df.empty:
         return None
+    dates = pd.to_datetime(df['date']).reset_index(drop=True)
     hours = pd.DataFrame({
-        'period': _period_labels(pd.to_datetime(df['date']).reset_index(drop=True), period),
+        'period': _period_labels(dates, period),
+        'date': dates,
         'generation': df['generation_kWh'].to_numpy(),
         'load': df['load_kWh'].to_numpy(),
         'hour': np.arange(len(df)),
@@ -95,6 +98,8 @@ def calc_pv_analytics_by_period(df: pd.DataFrame, period: str) -> Optional[pd.Da
         'hour_end': grouped['hour'].last().to_numpy(),
         'actual_selected_hours': grouped.size().to_numpy(),
     })
+    if period in ('hourly', 'daily'):
+        result.insert(1, 'date', grouped['date'].first().to_numpy())
     # Any season that wraps the year end (e.g. Jan-Feb + Dec) starts after the gap and ends before it.
     if period == 'seasonally':
         for season in result['period']:
