@@ -16,7 +16,6 @@ Subpackages
    cea.datamanagement
    cea.demand
    cea.dev
-   cea.examples
    cea.interfaces
    cea.optimization
    cea.plots

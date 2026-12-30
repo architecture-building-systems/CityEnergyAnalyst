@@ -19,9 +19,11 @@ class TestCheckForRadiationInputInDemandScript(unittest.TestCase):
         print(f'GDAL version: {gdal.__version__}')
 
     def test_demand_checks_radiation_daysim_script(self):
+        import cea.config
         import cea.demand.demand_main
+        from cea.tests.fixtures import ReferenceCaseLocator
 
-        locator = cea.inputlocator.ReferenceCaseOpenLocator()
+        locator = ReferenceCaseLocator()
         building_name = locator.get_zone_building_names()[0]
         if os.path.exists(locator.get_radiation_metadata(building_name)):
             # scenario contains radiation.csv, remove it for test
@@ -33,4 +35,3 @@ class TestCheckForRadiationInputInDemandScript(unittest.TestCase):
         config = cea.config.Configuration(config_file=cea.config.DEFAULT_CONFIG)
         config.scenario = locator.scenario
         self.assertRaises(MissingInputDataException, cea.demand.demand_main.main, config=config)
-        cea.inputlocator.ReferenceCaseOpenLocator.already_extracted = False

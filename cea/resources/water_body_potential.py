@@ -60,6 +60,7 @@ def calc_lake_potential(locator, config):
 
     # export
     lake_gen = locator.get_water_body_potential()
+    locator.ensure_parent_folder_exists(lake_gen)
     pd.DataFrame({"date": pd.to_datetime(date_range), "Ts_C": t_source_final, "QLake_kW": Q_max_kwh}).to_csv(lake_gen, index=False, float_format='%.3f')
 
 

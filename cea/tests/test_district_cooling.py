@@ -30,7 +30,9 @@ class TestDistrictCooling(unittest.TestCase):
     def setUp(self):
         # get locator and config variables for the reference case, which will also be used to test the
         # district cooling operation functions
-        self.locator = cea.inputlocator.ReferenceCaseOpenLocator()
+        from cea.tests.fixtures import ReferenceCaseLocator
+
+        self.locator = ReferenceCaseLocator()
         self.config = cea.config.Configuration(cea.config.DEFAULT_CONFIG)
 
         self.config.project = self.locator.project_path

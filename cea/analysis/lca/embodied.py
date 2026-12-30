@@ -117,11 +117,14 @@ def lca_embodied(year_to_calculate, locator):
     zone_df['perimeter'] = zone_df.length
     zone_df = zone_df.drop('geometry', axis=1)
 
-    # local variables
-    surface_database_windows = pd.read_csv(locator.get_database_assemblies_envelope_window())
-    surface_database_roof = pd.read_csv(locator.get_database_assemblies_envelope_roof())
-    surface_database_walls = pd.read_csv(locator.get_database_assemblies_envelope_wall())
-    surface_database_floors = pd.read_csv(locator.get_database_assemblies_envelope_floor())
+    # local variables (load via Envelope so material-layer-based v4 databases derive GHG_* columns)
+    from cea.datamanagement.database.assemblies import Envelope
+
+    envelope_db = Envelope.from_locator(locator)
+    surface_database_windows = envelope_db.window.reset_index()
+    surface_database_roof = envelope_db.roof.reset_index()
+    surface_database_walls = envelope_db.wall.reset_index()
+    surface_database_floors = envelope_db.floor.reset_index()
 
 
     # query data
@@ -148,6 +151,8 @@ def lca_embodied(year_to_calculate, locator):
                           (df6, 'GHG_biogenic_part_kgCO2m2')):
         if column not in frame.columns:
             frame[column] = 0.0
+        else:
+            frame[column] = frame[column].fillna(0.0)
 
     fields1 = ['name', "GHG_win_kgCO2m2"]
     fields2 = ['name', "GHG_biogenic_win_kgCO2m2"]

@@ -43,7 +43,6 @@ class Configuration:
     pathway_simulations: PathwaySimulationsSection
     pathway_state_edit: PathwayStateEditSection
     pathway_state_workflow: PathwayStateWorkflowSection
-    extract_reference_case: ExtractReferenceCaseSection
     solar: SolarSection
     dbf_tools: DbfToolsSection
     to_rhino_gh: ToRhinoGhSection
@@ -166,8 +165,6 @@ class Configuration:
     def __getattr__(self, item: Literal["pathway_state_edit"]) -> PathwayStateEditSection: ...
     @overload
     def __getattr__(self, item: Literal["pathway_state_workflow"]) -> PathwayStateWorkflowSection: ...
-    @overload
-    def __getattr__(self, item: Literal["extract_reference_case"]) -> ExtractReferenceCaseSection: ...
     @overload
     def __getattr__(self, item: Literal["solar"]) -> SolarSection: ...
     @overload
@@ -898,17 +895,6 @@ class PathwayStateWorkflowSection(Section):
     """Typed section for pathway-state-workflow configuration"""
     existing_pathway_name: str
 
-    def __getattr__(self, item: str) -> Any: ...
-
-class ExtractReferenceCaseSection(Section):
-    """Typed section for extract-reference-case configuration"""
-    destination: str
-    case: Optional[str]
-
-    @overload
-    def __getattr__(self, item: Literal["destination"]) -> str: ...
-    @overload
-    def __getattr__(self, item: Literal["case"]) -> Optional[str]: ...
     def __getattr__(self, item: str) -> Any: ...
 
 class SolarSection(Section):

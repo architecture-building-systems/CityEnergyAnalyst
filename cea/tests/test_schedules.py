@@ -15,7 +15,7 @@ import cea.config
 from cea.datamanagement.archetypes_mapper import calculate_average_multiuse
 from cea.datamanagement.databases_verification import COLUMNS_ZONE_TYPOLOGY
 from cea.demand.occupancy import occupancy_main
-from cea.inputlocator import ReferenceCaseOpenLocator
+from cea.tests.fixtures import ReferenceCaseLocator
 
 REFERENCE_TIME = 3456
 
@@ -23,7 +23,7 @@ REFERENCE_TIME = 3456
 class TestBuildingPreprocessing(unittest.TestCase):
     def test_mixed_use_archetype_values(self):
         # test if a sample mixed use building gets standard results
-        locator = ReferenceCaseOpenLocator()
+        locator = ReferenceCaseLocator()
         config = configparser.ConfigParser()
         config.read(get_test_config_path())
 
@@ -41,7 +41,7 @@ class TestBuildingPreprocessing(unittest.TestCase):
 
 class TestScheduleCreation(unittest.TestCase):
     def test_mixed_use_schedules(self):
-        locator = ReferenceCaseOpenLocator()
+        locator = ReferenceCaseLocator()
         config = cea.config.Configuration(cea.config.DEFAULT_CONFIG)
         config.scenario = locator.scenario
         config.multiprocessing = False
@@ -115,12 +115,12 @@ def create_data():
     test_config.read(get_test_config_path())
     if not test_config.has_section('test_mixed_use_archetype_values'):
         test_config.add_section('test_mixed_use_archetype_values')
-    locator = ReferenceCaseOpenLocator()
+    locator = ReferenceCaseLocator()
     expected_results = calculate_mixed_use_archetype_values_results(locator)
     test_config.set('test_mixed_use_archetype_values', 'expected_results', expected_results.to_json())
 
     config = cea.config.Configuration(cea.config.DEFAULT_CONFIG)
-    locator = ReferenceCaseOpenLocator()
+    locator = ReferenceCaseLocator()
 
     # reinit database to ensure updated databases are loaded
     from cea.datamanagement.database_helper import main as database_helper

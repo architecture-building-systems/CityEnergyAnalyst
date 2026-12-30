@@ -22,9 +22,9 @@ from cea.datamanagement.archetypes_mapper import archetypes_mapper
 
 @pytest.fixture(scope="module")
 def locator():
-    from cea.inputlocator import ReferenceCaseOpenLocator
+    from cea.tests.fixtures import ReferenceCaseLocator
 
-    return ReferenceCaseOpenLocator()
+    return ReferenceCaseLocator()
 
 
 def fresh_locator():
@@ -34,10 +34,11 @@ def fresh_locator():
     sequence; a test that removes a building from the zone or corrupts a CSV's schema would
     otherwise leak that damage into every test that runs after it.
     """
-    from cea.inputlocator import InputLocator, ReferenceCaseOpenLocator
+    from cea.inputlocator import InputLocator
+    from cea.tests.fixtures import ReferenceCaseLocator
 
     scenario = os.path.join(tempfile.mkdtemp(), "baseline")
-    shutil.copytree(ReferenceCaseOpenLocator().scenario, scenario)
+    shutil.copytree(ReferenceCaseLocator().scenario, scenario)
     return InputLocator(scenario)
 
 

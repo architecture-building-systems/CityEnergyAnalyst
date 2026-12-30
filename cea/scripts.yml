@@ -870,14 +870,6 @@ default:
     module: cea.interfaces.cli.excel_to_shapefile
     parameters: [shapefile-tools]
 
-  - name: extract-reference-case
-    label: extract-reference-case
-    short_description: Extract reference case examples
-    description: extract-reference-case
-    interfaces: [cli]
-    module: cea.examples.extract_reference_case
-    parameters: [extract-reference-case]
-
   - name: list-demand-graphs-fields
     label: list-demand-graphs-fields
     short_description: List available fields for demand graphs

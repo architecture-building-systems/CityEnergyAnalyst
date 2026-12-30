@@ -39,10 +39,10 @@ def fresh_scenario():
     """
     import tempfile
 
-    from cea.inputlocator import ReferenceCaseOpenLocator
+    from cea.tests.fixtures import ReferenceCaseLocator
 
     scenario = os.path.join(tempfile.mkdtemp(), "baseline")
-    shutil.copytree(ReferenceCaseOpenLocator().scenario, scenario)
+    shutil.copytree(ReferenceCaseLocator().scenario, scenario)
     return InputLocator(scenario)
 
 

@@ -178,7 +178,9 @@ class TestSchemas(unittest.TestCase):
                           f"schemas.yml contains {lm} but no corresponding method in InputLocator")
 
     def test_each_folder_unique(self):
-        locator = cea.inputlocator.ReferenceCaseOpenLocator()
+        from cea.tests.fixtures import ReferenceCaseLocator
+
+        locator = ReferenceCaseLocator()
         folders = {}  # map path -> lm
 
         errors = []
