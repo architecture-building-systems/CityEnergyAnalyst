@@ -6,7 +6,12 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from cea.constants import HEAT_CAPACITY_OF_WATER_JPERKGK, P_WATER_KGPERM3, HOURS_IN_YEAR, KELVIN_CONVERSION
+from cea.constants import (
+    HEAT_CAPACITY_OF_WATER_JPERKGK,
+    HOURS_IN_YEAR,
+    P_WATER_KGPERM3,
+    SECONDS_IN_YEAR,
+)
 from cea.demand import constants
 from cea.technologies import storage_tank as storage_tank
 
@@ -60,6 +65,14 @@ def calc_mww(schedule, water_lpd):
 def calc_water_temperature(T_ambient_C: npt.NDArray[np.float64], depth_m: float) -> npt.NDArray[np.float64]:
     """
     Calculates hourly ground temperature fluctuation over a year following [Kusuda, T. et al., 1965]_.
+
+    Fits the first annual harmonic ``T_avg + A * cos(omega * i - phi)`` to ``T_ambient_C``
+    and applies the 1D semi-infinite soil heat-diffusion attenuation and phase lag at ``depth_m``:
+
+        T(z, i) = T_avg + A * exp(-e) * cos(2 * pi * i / HOURS_IN_YEAR - phi - e)
+
+    where ``e = depth_m * sqrt(pi * c_p * rho / (SECONDS_IN_YEAR * lambda))``.
+
     ..[Kusuda, T. et al., 1965] Kusuda, T. and P.R. Achenbach (1965). Earth Temperatures and Thermal Diffusivity at
     Selected Stations in the United States. ASHRAE Transactions. 71(1):61-74
     """
@@ -67,14 +80,23 @@ def calc_water_temperature(T_ambient_C: npt.NDArray[np.float64], depth_m: float)
     conductivity_soil = 1.6  # _[A. Kecebas et al., 2011]
     density_soil = 1600  # _[A. Kecebas et al., 2011]
 
-    T_max = max(T_ambient_C) + KELVIN_CONVERSION  # to K
-    T_avg = np.mean(T_ambient_C) + KELVIN_CONVERSION  # to K
-    e = depth_m * np.sqrt(
-        (np.pi * heat_capacity_soil * density_soil) / (HOURS_IN_YEAR * conductivity_soil))  # soil constants
-    
-    i = np.arange(HOURS_IN_YEAR)
-    Tg = (T_avg + (T_max - T_avg) * np.exp(-e) * np.cos((2 * np.pi * (i + 1) / HOURS_IN_YEAR) - e)) - 274
+    T_amb = np.asarray(T_ambient_C, dtype=float)
+    T_avg = float(np.mean(T_amb))
+    i = np.arange(HOURS_IN_YEAR, dtype=float)
+    omega = 2.0 * np.pi / HOURS_IN_YEAR
 
+    # First annual harmonic of surface/ambient temperature: T_avg + A * cos(omega * i - phi)
+    cos_coeff = 2.0 * float(np.mean((T_amb - T_avg) * np.cos(omega * i)))
+    sin_coeff = 2.0 * float(np.mean((T_amb - T_avg) * np.sin(omega * i)))
+    amplitude = float(np.hypot(cos_coeff, sin_coeff))
+    phase_rad = float(np.arctan2(sin_coeff, cos_coeff))
+
+    # Annual-cycle damping factor (dimensionless); period must be in seconds to match W/(m*K)
+    e = depth_m * np.sqrt(
+        (np.pi * heat_capacity_soil * density_soil) / (SECONDS_IN_YEAR * conductivity_soil)
+    )
+
+    Tg = T_avg + amplitude * np.exp(-e) * np.cos(omega * i - phase_rad - e)
     return Tg  # in C
 
 

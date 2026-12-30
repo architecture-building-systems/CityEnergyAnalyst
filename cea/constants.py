@@ -65,6 +65,9 @@ HOURS_IN_DAY = 24
 HOURS_IN_YEAR = 8760
 """Number of hours in a year (365 * 24)."""
 
+SECONDS_IN_YEAR = HOURS_IN_YEAR * 3600
+"""Number of seconds in a year (8760 * 3600)."""
+
 MONTHS_IN_YEAR = 12
 """Number of months in a year."""
 
