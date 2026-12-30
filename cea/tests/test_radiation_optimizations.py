@@ -27,6 +27,8 @@ from cea.resources.radiation.geometry_generator import (
 )
 from cea.resources.radiation.radiance import DaySimProject, write_surface_polygons
 
+osr.UseExceptions()
+
 
 class _FakeInputLocator:
     def __init__(self, root):

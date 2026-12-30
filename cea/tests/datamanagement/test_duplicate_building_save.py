@@ -79,7 +79,7 @@ def save_with_duplicate(locator, source, copy):
     geojson["features"].append(duplicate_feature)
 
     form = InputForm(tables=payload, geojsons={"zone": geojson},
-                     crs={"zone": zone_shp.crs.to_proj4()}, schedules={})
+                     crs={"zone": zone_shp.crs.to_wkt()}, schedules={})
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return asyncio.run(save_all_inputs(scenario, form))

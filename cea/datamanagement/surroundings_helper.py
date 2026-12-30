@@ -15,6 +15,7 @@ from shapely import MultiPolygon
 
 import cea.config
 import cea.inputlocator
+import cea.schemas
 from cea.datamanagement._osmnx import configure_osmnx
 from cea.datamanagement.building_sources import NoBuildingsFoundError, get_building_source
 from cea.datamanagement.provenance import record_input_provenance
@@ -128,21 +129,10 @@ def clean_attributes(shapefile, key, source_label="OSM"):
             for ok in has_measured
         ]
 
-    # add description
-    if "description" in list_of_columns:
-        shapefile["description"] = shapefile['description']
-    elif 'addr:housename' in list_of_columns:
-        shapefile["description"] = shapefile['addr:housename']
-    elif 'amenity' in list_of_columns:
-        shapefile["description"] = shapefile['amenity']
-    else:
-        shapefile["description"] = [np.nan] * no_buildings
-
-    shapefile["category"] = shapefile['building']
     shapefile["name"] = [key + str(x + 1000) for x in
-                         range(no_buildings)]  # start in a big number to avoid potential confusion\
-    result = shapefile[
-        ["name", "height_ag", "floors_ag", "description", "category", "geometry", "REFERENCE"]]
+                         range(no_buildings)]  # start in a big number to avoid potential confusion
+    columns = list(cea.schemas.schemas(plugins=[])["get_surroundings_geometry"]["schema"]["columns"])
+    result = shapefile[columns]
 
     result.reset_index(inplace=True, drop=True)
 

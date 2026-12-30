@@ -6,6 +6,7 @@ import pytest
 from shapely import box
 
 import cea.config
+import cea.schemas
 from cea.datamanagement import surroundings_helper
 from cea.demand import constants
 from cea.inputlocator import InputLocator
@@ -59,8 +60,9 @@ def test_clean_attributes_assumes_floors_when_levels_missing():
     assert set(result["REFERENCE"]) == {"CEA - assumption"}
     assert list(result["floors_ag"]) == [3, 3]
     assert list(result["height_ag"]) == [3 * constants.H_F] * 2
-    assert list(result.columns) == ["name", "height_ag", "floors_ag", "description", "category", "geometry",
-                                    "REFERENCE"]
+    assert list(result.columns) == list(
+        cea.schemas.schemas(plugins=[])["get_surroundings_geometry"]["schema"]["columns"]
+    )
 
 
 def test_clean_attributes_assumes_floors_when_all_levels_null():
@@ -84,21 +86,6 @@ def test_clean_attributes_uses_osm_levels_and_roof_levels_with_median_fill():
     assert list(result["floors_ag"]) == [5, 6, 6]
     assert list(result["height_ag"]) == [floors * constants.H_F for floors in (5, 6, 6)]
     assert list(result["REFERENCE"]) == ["OSM - as it is", "OSM - as it is", "OSM - median"]
-
-
-@pytest.mark.parametrize("columns, expected", [
-    ({"description": ["school"], "addr:housename": ["house"], "amenity": ["cafe"]}, "school"),
-    ({"addr:housename": ["house"], "amenity": ["cafe"]}, "house"),
-    ({"amenity": ["cafe"]}, "cafe"),
-    ({}, None),
-])
-def test_clean_attributes_description_precedence(columns, expected):
-    shapefile = gpd.GeoDataFrame({"building": ["yes"], **columns}, geometry=[box(0, 0, 1, 1)])
-    description = surroundings_helper.clean_attributes(shapefile, key="CEA")["description"].iloc[0]
-    if expected is None:
-        assert description != description  # NaN
-    else:
-        assert description == expected
 
 
 def test_erase_no_surrounding_areas_keeps_only_buildings_around_the_zone():
@@ -151,6 +138,9 @@ def test_main_writes_surroundings_around_the_zone(tmp_path, monkeypatch):
 
     result = gpd.read_file(locator.get_surroundings_geometry())
     assert result.crs.to_epsg() == 32632
+    assert set(result.columns) == set(
+        cea.schemas.schemas(plugins=[])["get_surroundings_geometry"]["schema"]["columns"]
+    )
     assert list(result["name"]) == ["CEA1000"]
     assert list(result["floors_ag"]) == [5]
 

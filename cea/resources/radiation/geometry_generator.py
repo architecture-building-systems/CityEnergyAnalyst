@@ -51,6 +51,8 @@ __status__ = "Production"
 from cea.utilities.standardize_coordinates import (get_lat_lon_projected_shapefile, get_projected_coordinate_system,
                                                    crs_to_epsg)
 
+osr.UseExceptions()
+
 SURFACE_TYPES = ['walls', 'windows', 'roofs', 'undersides']
 SURFACE_DIRECTION_LABELS = {'windows_east',
                             'windows_west',

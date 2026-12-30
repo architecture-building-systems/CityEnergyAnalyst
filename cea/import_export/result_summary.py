@@ -1109,7 +1109,8 @@ def aggregate_or_combine_dataframes(bool_use_acronym, list_dataframes_uncleaned)
                 # Other numeric columns are already summed, keep as is
                 pass
 
-        aggregated_df = aggregated_df.round(2)
+        numeric_cols = aggregated_df.select_dtypes(include="number").columns
+        aggregated_df[numeric_cols] = aggregated_df[numeric_cols].round(2)
 
         if not bool_use_acronym:
             aggregated_df.columns = map_metrics_and_cea_columns(aggregated_df.columns, direction="columns_to_metrics")

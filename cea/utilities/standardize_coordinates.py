@@ -29,6 +29,8 @@ def shapefile_to_WSG_and_UTM(shapefile_path):
 def raster_to_WSG_and_UTM(raster_path, lat, lon):
     from osgeo import gdal, osr
 
+    osr.UseExceptions()
+
     raster = None
     try:
         raster = gdal.Open(raster_path)
