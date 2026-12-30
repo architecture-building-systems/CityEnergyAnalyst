@@ -1,0 +1,56 @@
+# Core CEA vs. Dashboard / API Layer Architecture
+
+This document records the architectural boundary between **core CEA** (the headless simulation and data-processing library) and the **dashboard / API layer** (`cea/interfaces/dashboard/`). It applies to all new features and refactors across the repository.
+
+## Decision
+
+1. **Core CEA (`cea/`, CLI, `cea.api`) is a headless simulation and data-processing library.**
+   It owns physical models, simulation pipelines, data-preparation primitives, and canonical scenario data contracts (`InputLocator`, `cea/schemas.yml`, `cea/config.py`, `cea/scripts.yml`). Core modules must work standalone via CLI or Python with no UI widget, layout, or frontend workflow assumptions, and must not import from `cea.interfaces.dashboard`.
+2. **The dashboard / API layer (`cea/interfaces/dashboard/`) owns application workflows, workspace state, and client-facing API contracts.**
+   It exposes a **frontend-agnostic** FastAPI + SocketIO + background-job interface so any client can build on top of CEA without coupling core simulation code to a specific UI.
+3. **Pure physics remains isolated inside core CEA.**
+   Auditable equations and empirical correlations live in pure functions/modules taking explicit physical quantities with units and no `Configuration`, `InputLocator`, or disk I/O (see `docs/developer/documenting-physics/docstring-specification.md`).
+
+## Three-Layer Model
+
+| Layer | Location | Owns | Must Not Own |
+|---|---|---|---|
+| **Pure physics** | `cea/.../physics/`, `equations.py` | Standalone thermodynamic, hydraulic, solar, and building-physics equations with units and citations | `Configuration`, `InputLocator`, CSV/disk I/O, workflow state |
+| **Core CEA engine** | `cea/` (excluding `interfaces/dashboard/`), `cea/scripts.yml`, `cea/config.py`, `InputLocator` | Headless simulation scripts, data-prep primitives (e.g. `weather-helper`, `archetypes-mapper`), scenario orchestration, simulation inputs/outputs/databases, dataset provenance | Interactive editor flows, fast UI CRUD shims, workspace sidecars/caches, frontend HTML/widget contracts, imports from `cea.interfaces.dashboard` |
+| **Dashboard / API layer** | `cea/interfaces/dashboard/` | REST endpoints for interactive editors and fast CRUD, job orchestration, auth/sessions, workspace state & API caches, canonical client schemas, client-facing metadata and error payloads | Duplicated simulation/physics calculations or frontend-specific UI rendering |
+
+## Decision Criteria for New Features
+
+Before adding code to `cea/`, `cea/scripts.yml`, `cea/config.py`, or `InputLocator`, apply this litmus test:
+
+> *Does this serve a standalone headless CLI, Python library, or simulation data contract—or does it only exist to drive an interactive client workflow?*
+
+### Where each concern belongs
+
+- **Headless simulation & data-prep primitives** (e.g. `demand`, `radiation`, `weather-helper`, `archetypes-mapper`): implement in core `cea/` and expose via `cea.api` / CLI.
+- **Dedicated interactive workflows wrapping core primitives**: own the endpoint and orchestration in `cea/interfaces/dashboard/` and invoke the core primitive in the background (for example, a weather editor endpoint calling `weather-helper`). Do not default to exposing every core script as a generic runnable dashboard tool in `cea/scripts.yml`.
+- **Fast CRUD mutations** (create, rename, delete, save edits): expose as typed FastAPI REST routes under `cea/interfaces/dashboard/api/`. Do not register fake CLI scripts in `cea/scripts.yml` or spawn `cea-worker` subprocesses for millisecond file mutations.
+- **Background jobs**: reserve `cea-worker` / background jobs for genuinely long-running simulation or data-processing scripts. Do not register dashboard-only shims in `cea/scripts.yml` and `cea/default.config`.
+- **Scenario data vs. workspace sidecars**: `InputLocator` resolves simulation inputs, databases, simulation outputs, and dataset provenance (`inputs/provenance.json`). Workspace state and caches (editor locks, canvas layouts, API/KPI caches, UI hints) belong to dashboard-owned storage helpers under `cea/interfaces/dashboard/`.
+- **Config parameters vs. client form metadata**: `cea/config.py` owns value storage, types, and domain validation (`decode()`/`encode()`). Client payload normalisation, canonical field/widget schemas, form defaults, and tool-catalogue filtering belong in `cea/interfaces/dashboard/api/` (and visual presentation in frontend clients). Never couple `cea/config.py` class names or help text to a specific frontend's widget switch or styling.
+- **Visualisation & error states**: core `cea/visualisation/` modules compute data and figures, raising typed domain exceptions (or returning structured per-slot error descriptors for multi-scenario batches) on missing or mismatched inputs. Client-facing error payloads or styled error cards belong in `cea/interfaces/dashboard/` or frontend clients—never rendered inline by core plotting modules.
+
+## Local Single-User vs. Deployed Multi-User Tradeoffs
+
+CEA runs both as a local single-user CLI/desktop tool and as a deployed multi-user web service (potentially across containers with network-backed or read-only demo storage, and future object storage):
+
+- **Fast CRUD on REST routes vs. worker subprocesses:** avoiding `cea-worker` subprocesses for quick edits prevents subprocess and database-lock churn under concurrent users while also reducing local latency.
+- **Separating workspace state from `InputLocator`:** locally, co-locating workspace sidecars inside a scenario folder is convenient for zipping a scenario, but in multi-user deployments, read-only demo mounts, or future object storage, mixing simulation artefacts with UI caches and editor locks complicates permissions, caching, and portability. Keeping path resolution in `cea/interfaces/dashboard/` decouples the code immediately while allowing on-disk compatibility where needed.
+- **Zero core-to-dashboard imports:** keeping core `cea/` free of `cea.interfaces.dashboard` imports allows headless Python and CLI users to install CEA without web-server dependencies (e.g. FastAPI, SocketIO, SQLModel, Redis) once server dependencies are factored into an optional extra or separate workspace package.
+
+## Legacy Exceptions (Do Not Imitate)
+
+Several existing modules in core `cea/` predate this boundary and remain until refactored:
+
+- Direct core-to-dashboard imports in `cea/worker.py` and `cea/utilities/rename_building.py`.
+- Dashboard-only job wrappers (`cea/datamanagement/district_pathways/pathway_*_job.py`) and `[pathway-state-*]` config sections.
+- Client-driven features and UI layers in core directories (UI metadata, annotations, display units, and caching inside `cea/kpi/`; `cea/datamanagement/archetype_lock.py`; legacy dashboard CRUD in `cea/plots/__init__.py`).
+- Workspace/UI sidecar paths in `cea/inputlocator.py` (`get_canvas_*`, `get_kpi_*`, `get_archetype_lock_file`).
+- Frontend-styled HTML error cards and `config._feature_label` coupling in `cea/visualisation/special/_error_html.py`.
+
+Do not copy these patterns for new features; follow the layer rules above instead.
