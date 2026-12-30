@@ -15,6 +15,7 @@ from cea.demand.building_properties import BuildingProperties
 from cea.utilities import epwreader
 from cea.utilities.date import get_date_range_hours_from_year
 from cea.demand import demand_writers
+from cea.resources.radiation.surface_areas import surface_areas_exist
 from cea.datamanagement.utils import migrate_void_deck_data
 from cea.utilities.output_cleanup import cleanup_output_folder
 
@@ -123,7 +124,8 @@ def main(config: cea.config.Configuration):
 def radiation_files_exist(locator, config):
     # verify that the necessary radiation files exist
     def daysim_results_exist(building_name):
-        return os.path.exists(locator.get_radiation_building(building_name))
+        return (os.path.exists(locator.get_radiation_building(building_name))
+                and surface_areas_exist(locator, building_name))
 
     building_names = config.demand.buildings
 

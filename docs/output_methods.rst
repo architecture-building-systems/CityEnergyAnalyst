@@ -1596,23 +1596,14 @@ The following file is used by these scripts: ``demand``, ``photovoltaic``, ``pho
 
     ``Date``, "Date and time in hourly steps"
     ``roofs_top_kW``, "solar incident on the roof tops"
-    ``roofs_top_m2``, "roof top area"
     ``walls_east_kW``, "solar incident on the east facing facades excluding windows"
-    ``walls_east_m2``, "area of the east facing facades excluding windows"
     ``walls_north_kW``, "solar incident on the north facing facades excluding windows"
-    ``walls_north_m2``, "area of the north facing facades excluding windows"
     ``walls_south_kW``, "solar incident on the south facing facades excluding windows"
-    ``walls_south_m2``, "area of the south facing facades excluding windows"
     ``walls_west_kW``, "solar incident on the west facing facades excluding windows"
-    ``walls_west_m2``, "area of the south facing facades excluding windows"
     ``windows_east_kW``, "solar incident on windows on the south facing facades"
-    ``windows_east_m2``, "window area on the east facing facades"
     ``windows_north_kW``, "solar incident on windows on the south facing facades"
-    ``windows_north_m2``, "window area on the north facing facades"
     ``windows_south_kW``, "solar incident on windows on the south facing facades"
-    ``windows_south_m2``, "window area on the south facing facades"
     ``windows_west_kW``, "solar incident on windows on the west facing facades"
-    ``windows_west_m2``, "window area on the west facing facades"
     
 
 

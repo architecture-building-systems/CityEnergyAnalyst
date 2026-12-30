@@ -26,6 +26,7 @@ from cea.resources.radiation.geometry_generator import (
     geometry_main,
 )
 from cea.resources.radiation.radiance import DaySimProject, write_surface_polygons
+from cea.resources.radiation.surface_areas import read_surface_areas
 
 
 class _FakeInputLocator:
@@ -202,9 +203,10 @@ def test_isolation_daysim_skips_partition_and_ground_underside_sensors(tmp_path)
     sensors_b2 = feather.read_feather(locator.get_radiation_building_sensors("B2"))
     np.testing.assert_allclose(sensors_b2["srf0"].to_numpy(), [50.0, 60.0])
 
-    # Aggregated CSV preserves ground underside geometric area while kW matches active sensors
+    # Ground underside geometric area is preserved while kW matches active sensors
     rad_b1 = pd.read_csv(locator.get_radiation_building("B1"))
-    assert rad_b1["undersides_bottom_m2"].iloc[0] == pytest.approx(16.0)
+    assert not [c for c in rad_b1.columns if c.endswith("_m2")]
+    assert read_surface_areas(locator, "B1")["undersides_bottom_m2"] == pytest.approx(16.0)
     assert list(rad_b1["undersides_bottom_kW"]) == [0.0, 0.0]
     assert list(rad_b1["walls_south_kW"]) == pytest.approx([1.2, 2.4])
     assert list(rad_b1["walls_north_kW"]) == [0.0, 0.0]
@@ -244,9 +246,10 @@ def test_isolation_daysim_skips_binaries_when_all_sensors_inactive(tmp_path):
 
     rad = pd.read_csv(locator.get_radiation_building("B_INACTIVE"))
     assert len(rad) == 3
-    assert rad["undersides_bottom_m2"].iloc[0] == pytest.approx(16.0)
+    areas = read_surface_areas(locator, "B_INACTIVE")
+    assert areas["undersides_bottom_m2"] == pytest.approx(16.0)
     # Partition walls (intersection=1) have AREA_m2 scaled by (1 - intersection) = 0.0
-    assert rad["walls_south_m2"].iloc[0] == pytest.approx(0.0)
+    assert areas["walls_south_m2"] == pytest.approx(0.0)
     assert (rad["walls_south_kW"] == 0.0).all()
 
 

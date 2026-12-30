@@ -10,6 +10,7 @@ from cea.demand.constants import FLOAT_TOLERANCE
 from cea.demand.sensible_loads import calc_hr, calc_hc
 from cea.technologies import blinds
 from cea.technologies.blinds import ShadingLocation
+from cea.resources.radiation.surface_areas import read_surface_areas
 
 from typing import TYPE_CHECKING
 
@@ -86,6 +87,7 @@ def calc_Isol_daysim(building_name, locator: InputLocator, prop_envelope, prop_r
 
     # read daysim radiation
     radiation_data = pd.read_csv(locator.get_radiation_building(building_name))
+    surface_areas = read_surface_areas(locator, building_name)
 
     # sum wall ------------------------------
     # solar incident on all walls [W]
@@ -150,9 +152,7 @@ def calc_Isol_daysim(building_name, locator: InputLocator, prop_envelope, prop_r
     I_sol_underside = np.zeros(len(radiation_data)) * thermal_resistance_surface['RSE_underside']
 
     for direction in ['east', 'west', 'north', 'south']:
-        # access area of windows
-        # area stored in the first row of the radiation data because it's constant over time
-        window_area_m2 = radiation_data[f'windows_{direction}_m2'][0]
+        window_area_m2 = surface_areas[f'windows_{direction}_m2']
 
         # use tolerance to avoid division by near-zero values
         if window_area_m2 <= FLOAT_TOLERANCE:
