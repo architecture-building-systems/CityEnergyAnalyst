@@ -4,7 +4,7 @@
 
 Work is organised around scenarios (folders with `inputs/` and `outputs/`):
 
-- `InputLocator` (`cea/inputlocator.py`) — canonical path resolver for scenarios, databases, and sidecars. Never hardcode paths.
+- `InputLocator` (`cea/inputlocator.py`) — canonical path resolver for simulation inputs, outputs, and databases. Never hardcode paths, and do not add dashboard workspace state, editor locks, or UI cache paths here.
 - `Configuration` (`cea/config.py`) — typed parameter access (`PathParameter`, `ChoiceParameter`, etc.) for scripts, `cea.api`, and dashboard routes.
 - `cea/scripts.yml` — script registry and interface metadata.
 - `cea/default.config` — default values for all parameters.
@@ -19,20 +19,21 @@ Work is organised around scenarios (folders with `inputs/` and `outputs/`):
 - **Config in workers**: never mutate a shared `config` instance in worker functions; pass kwargs or build a new instance.
 - **Multiprocessing**: check `config.multiprocessing` before creating a `Pool`.
 
-## Physics vs Business Logic
+## Physics vs Scenario Orchestration
 
 Keep physical/engineering models cleanly separated from scenario orchestration so domain engineers can audit calculations without wading through plumbing:
 
 - **Pure physics modules/functions**: place equations, empirical correlations, and standards-based calculations in pure functions or dedicated modules (e.g. `cea/technologies/thermal_network/physics/`, `equations.py`) that take explicit physical quantities (numbers/arrays with units in names and docstrings) and contain **no** `Configuration`, `InputLocator`, CSV/disk I/O, or workflow state.
-- **Orchestration & business logic**: keep config/what-if dispatch, database lookups, validation, and file I/O in separate entry/service modules (`main.py`, `calculation.py`) that compose the physics functions.
+- **Scenario orchestration**: keep config/what-if dispatch, database lookups, validation, and file I/O in separate entry/service modules (`main.py`, `calculation.py`) that compose the physics functions.
 - **Auditable docstrings & references**: every physics function must follow `docs/developer/documenting-physics/docstring-specification.md` — include Unicode formulas, valid ranges, `[units]` on all parameters and returns, and verified `[Tag] Author (Year)` / standard citations. Never guess or fabricate a standard reference.
 - **Do not inline to avoid "small helpers"**: a short, named, cited physics equation is worth extracting even if its body is only a few lines.
 
 ## Adding Scripts
 
-1. Add `main(config: Configuration)` in `cea/<module>/<script>.py`.
-2. Register the script in `cea/scripts.yml` (include `interfaces: [cli]` even for dashboard-only job launches).
-3. Use a dedicated config section matching plot scripts when adding plots (e.g. `plot-foo -> plots-foo`).
+1. Only register a script in `cea/scripts.yml` if it is a standalone headless CLI / `cea.api` simulation or data-processing entry point (not a fast CRUD mutation or dashboard-only job wrapper).
+2. Add `main(config: Configuration)` in `cea/<module>/<script>.py`.
+3. Register the script in `cea/scripts.yml`. Only include `dashboard` in `interfaces` if it should appear as a generic runnable tool; scripts invoked behind a dedicated dashboard workflow stay `[cli]` (or library-only).
+4. Use a dedicated config section matching plot scripts when adding plots (e.g. `plot-foo -> plots-foo`).
 
 ## Configuration Parameters (`cea/config.py`)
 
@@ -62,13 +63,15 @@ User requests are often phrased in UI terms ("dropdown should show...", "default
 
 | Concern | Owner |
 |---|---|
+| Headless simulation models, data-prep primitives, scenario I/O | `cea/` modules + `InputLocator` |
+| App workflows, editor endpoints, fast CRUD, workspace state & caches | `cea/interfaces/dashboard/` |
 | Value storage, types, validation, available choices (data) | `cea/config.py` parameter classes |
 | GUI payload normalisation, form metadata, pre-selection/fallback for forms | `cea/interfaces/dashboard/api/tools.py` |
-| Widgets, display labels, placeholders (`"Nothing Selected"`), ordering | `CityEnergyAnalyst-GUI` repo |
+| Widgets, display labels, placeholders (`"Nothing Selected"`), ordering | Frontend clients (e.g. `CityEnergyAnalyst-GUI`) |
 
 - A "default shown in the form" is API/frontend behaviour, not a `decode()` fallback.
 - Display sentinels shown in the UI must never be parsed or stored by `config.py`.
-- Pure presentation changes (labels, ordering, visibility) belong in `CityEnergyAnalyst-GUI`.
+- Pure presentation changes (labels, ordering, visibility) belong in frontend clients (e.g. `CityEnergyAnalyst-GUI`).
 - Any backend behaviour added for the dashboard must still make sense for headless `cea` CLI and `cea.api` runs.
 
 ## Common Pitfalls

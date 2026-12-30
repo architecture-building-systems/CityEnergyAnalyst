@@ -9,6 +9,7 @@ React frontend lives in a sibling `CityEnergyAnalyst-GUI` checkout next to this 
 - **Pull over push**: consumers fetch/compute on demand; decline post-job push hooks when the read path already recomputes fresh state (exception: returning a write's own state to the same caller).
 - **Bounded per-request I/O**: scenarios are CSV/shapefile folders on disk, potentially over network storage in multi-user mode. Avoid full-folder hashes or O(N)-building scans per request, read summaries instead of full backing files, and flag any per-request cost that scales with scenario size (see `docs/developer/archetype-lock-drift-review.md`).
 - **State ownership**: backend owns persisted domain files, derived reads, auth/sessions, and job lifecycle; frontend owns UI/form/selection state, multi-step sequence orchestration, optimistic updates, and refetch timing.
+- **Core vs. dashboard boundary**: keep application/client-facing modules (editor endpoints, API caches, presentation metadata, workspace persistence) under `cea/interfaces/dashboard/` rather than core `cea/`, `cea/config.py`, `cea/scripts.yml`, or `InputLocator`. Handle fast CRUD mutations via typed REST routes rather than `cea-worker` jobs, and invoke core primitives behind dedicated workflows where appropriate.
 
 ## Auth & Public Demo
 
