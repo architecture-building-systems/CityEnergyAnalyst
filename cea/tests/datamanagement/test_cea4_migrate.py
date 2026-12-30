@@ -53,8 +53,9 @@ def _write_v3_excel(path: Path, sheets: dict[str, pd.DataFrame]) -> None:
             df.to_excel(writer, sheet_name=sheet_name, index=False)
 
 
-def _build_v3_scenario(scenario: Path) -> None:
+def build_v3_scenario(scenario: Path, void_deck_by_building: dict[str, int] | None = None) -> None:
     """Construct a minimal valid CEA-3 scenario under ``scenario``."""
+    void_deck_by_building = void_deck_by_building or {}
     # 1. Building geometry shapefiles (v3 columns, uppercase Name)
     geom_dir = scenario / "inputs" / "building-geometry"
     geom_dir.mkdir(parents=True, exist_ok=True)
@@ -63,11 +64,13 @@ def _build_v3_scenario(scenario: Path) -> None:
         [
             ("B1000", 1, 4, 3.0, 12.0),
             ("B1001", 0, 3, 0.0, 9.0),
+            ("B1014", 0, 5, 0.0, 15.0),
         ],
         columns=COLUMNS_ZONE_3,
         geometry=[
             Polygon([(0, 0), (10, 0), (10, 10), (0, 10)]),
             Polygon([(20, 0), (30, 0), (30, 10), (20, 10)]),
+            Polygon([(40, 0), (50, 0), (50, 10), (40, 10)]),
         ],
         crs=CRS,
     )
@@ -76,7 +79,7 @@ def _build_v3_scenario(scenario: Path) -> None:
     surroundings = gpd.GeoDataFrame(
         [("S1000", 9.0, 3)],
         columns=COLUMNS_SURROUNDINGS_3,
-        geometry=[Polygon([(40, 0), (50, 0), (50, 10), (40, 10)])],
+        geometry=[Polygon([(60, 0), (70, 0), (70, 10), (60, 10)])],
         crs=CRS,
     )
     surroundings.to_file(geom_dir / "surroundings.shp", driver="ESRI Shapefile")
@@ -90,6 +93,7 @@ def _build_v3_scenario(scenario: Path) -> None:
             [
                 ("B1000", 2000, "T1", "OFFICE", 1.0, "NONE", 0.0, "NONE", 0.0),
                 ("B1001", 2010, "T1", "OFFICE", 1.0, "NONE", 0.0, "NONE", 0.0),
+                ("B1014", 2010, "T1", "OFFICE", 1.0, "NONE", 0.0, "NONE", 0.0),
             ],
             columns=COLUMNS_TYPOLOGY_3,
         ),
@@ -102,6 +106,8 @@ def _build_v3_scenario(scenario: Path) -> None:
                  "HVAC_VENTILATION_AS1", "01|01", "31|12", "01|05", "30|09"),
                 ("B1001", "HVAC_COOLING_AS1", "HVAC_HEATING_AS1", "HVAC_HOTWATER_AS1", "HVAC_CONTROLLER_AS1",
                  "HVAC_VENTILATION_AS1", "01|01", "31|12", "01|05", "30|09"),
+                ("B1014", "HVAC_COOLING_AS1", "HVAC_HEATING_AS1", "HVAC_HOTWATER_AS1", "HVAC_CONTROLLER_AS1",
+                 "HVAC_VENTILATION_AS1", "01|01", "31|12", "01|05", "30|09"),
             ],
             columns=COLUMNS_AIR_CONDITIONING_3,
         ),
@@ -112,10 +118,13 @@ def _build_v3_scenario(scenario: Path) -> None:
             [
                 ("B1000", 0.9, 0.5, 0.9, 0.5, 0.2, 0.2, 0.2, 0.2,
                  "CONSTRUCTION_AS1", "TIGHTNESS_AS1", "FLOOR_AS1", "FLOOR_AS1", "FLOOR_AS1",
-                 "ROOF_AS1", "WALL_AS1", "WINDOW_AS1", "SHADING_AS1", 0),
+                 "ROOF_AS1", "WALL_AS1", "WINDOW_AS1", "SHADING_AS1", void_deck_by_building.get("B1000", 0)),
                 ("B1001", 0.9, 0.0, 0.9, 0.5, 0.2, 0.2, 0.2, 0.2,
                  "CONSTRUCTION_AS1", "TIGHTNESS_AS1", "FLOOR_AS1", "FLOOR_AS1", "FLOOR_AS1",
-                 "ROOF_AS1", "WALL_AS1", "WINDOW_AS1", "SHADING_AS1", 0),
+                 "ROOF_AS1", "WALL_AS1", "WINDOW_AS1", "SHADING_AS1", void_deck_by_building.get("B1001", 0)),
+                ("B1014", 0.9, 0.0, 0.9, 0.5, 0.2, 0.2, 0.2, 0.2,
+                 "CONSTRUCTION_AS1", "TIGHTNESS_AS1", "FLOOR_AS1", "FLOOR_AS1", "FLOOR_AS1",
+                 "ROOF_AS1", "WALL_AS1", "WINDOW_AS1", "SHADING_AS1", void_deck_by_building.get("B1014", 0)),
             ],
             columns=COLUMNS_ARCHITECTURE_3 + ["void_deck"],
         ),
@@ -126,6 +135,7 @@ def _build_v3_scenario(scenario: Path) -> None:
             [
                 ("B1000", 24.0, 21.0, 28.0, 17.0, 10.0, 30.0, 70.0),
                 ("B1001", 24.0, 21.0, 28.0, 17.0, 10.0, 30.0, 70.0),
+                ("B1014", 24.0, 21.0, 28.0, 17.0, 10.0, 30.0, 70.0),
             ],
             columns=COLUMNS_INDOOR_COMFORT_3,
         ),
@@ -136,6 +146,7 @@ def _build_v3_scenario(scenario: Path) -> None:
             [
                 ("B1000", 20.0, 70.0, 80.0, 5.0, 10.0, 0.0, 0.0, 0.0, 10.0, 20.0, 0.0, 0.0, 0.0),
                 ("B1001", 20.0, 70.0, 80.0, 5.0, 10.0, 0.0, 0.0, 0.0, 10.0, 20.0, 0.0, 0.0, 0.0),
+                ("B1014", 20.0, 70.0, 80.0, 5.0, 10.0, 0.0, 0.0, 0.0, 10.0, 20.0, 0.0, 0.0, 0.0),
             ],
             columns=COLUMNS_INTERNAL_LOADS_3,
         ),
@@ -146,6 +157,7 @@ def _build_v3_scenario(scenario: Path) -> None:
             [
                 ("B1000", "SUPPLY_COOLING_AS1", "SUPPLY_HEATING_AS1", "SUPPLY_HOTWATER_AS1", "SUPPLY_ELECTRICITY_AS1"),
                 ("B1001", "SUPPLY_COOLING_AS1", "SUPPLY_HEATING_AS1", "SUPPLY_HOTWATER_AS1", "SUPPLY_ELECTRICITY_AS1"),
+                ("B1014", "SUPPLY_COOLING_AS1", "SUPPLY_HEATING_AS1", "SUPPLY_HOTWATER_AS1", "SUPPLY_ELECTRICITY_AS1"),
             ],
             columns=COLUMNS_SUPPLY_SYSTEMS_3,
         ),
@@ -156,6 +168,7 @@ def _build_v3_scenario(scenario: Path) -> None:
     sched_dir = bp_dir / "schedules"
     _write_schedule_csv(sched_dir / "B1000.csv")
     _write_schedule_csv(sched_dir / "B1001.csv")
+    _write_schedule_csv(sched_dir / "B1014.csv")
 
     # 4. v3 Excel technology databases under inputs/technology/
     tech_dir = scenario / "inputs" / "technology"
@@ -222,7 +235,7 @@ def _build_v3_scenario(scenario: Path) -> None:
 
 def test_migrate_cea3_to_cea4_scenario_and_db(tmp_path):
     scenario = tmp_path / "baseline"
-    _build_v3_scenario(scenario)
+    build_v3_scenario(scenario)
 
     migrate_cea3_to_cea4(str(scenario))
     migrate_cea3_to_cea4_db(str(scenario))

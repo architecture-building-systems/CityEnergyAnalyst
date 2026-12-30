@@ -151,6 +151,8 @@ def lca_embodied(year_to_calculate, locator):
                           (df6, 'GHG_biogenic_part_kgCO2m2')):
         if column not in frame.columns:
             frame[column] = 0.0
+        else:
+            frame[column] = frame[column].fillna(0.0)
 
     fields1 = ['name', "GHG_win_kgCO2m2"]
     fields2 = ['name', "GHG_biogenic_win_kgCO2m2"]

@@ -119,10 +119,16 @@ def _get_cached_template() -> Path:
     """Return a process-local materialized template scenario (built once per process)."""
     global _CACHED_TEMP_DIR, _CACHED_SCENARIO_PATH
     if _CACHED_SCENARIO_PATH is None or not _CACHED_SCENARIO_PATH.exists():
-        _CACHED_TEMP_DIR = tempfile.TemporaryDirectory(prefix="cea_ref_template_")
-        atexit.register(_CACHED_TEMP_DIR.cleanup)
-        _CACHED_SCENARIO_PATH = Path(_CACHED_TEMP_DIR.name) / "baseline"
-        _build_template_scenario(_CACHED_SCENARIO_PATH)
+        temp_dir = tempfile.TemporaryDirectory(prefix="cea_ref_template_")
+        scenario_path = Path(temp_dir.name) / "baseline"
+        try:
+            _build_template_scenario(scenario_path)
+        except Exception:
+            temp_dir.cleanup()
+            raise
+        atexit.register(temp_dir.cleanup)
+        _CACHED_TEMP_DIR = temp_dir
+        _CACHED_SCENARIO_PATH = scenario_path
     return _CACHED_SCENARIO_PATH
 
 

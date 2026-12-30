@@ -583,7 +583,7 @@ def test_a_zone_carrying_only_the_new_column_can_be_read():
     assert resolve_void_height(selected).tolist() == [0.0]
 
 
-def test_the_cea3_migration_keeps_the_void_deck_on_the_legacy_column():
+def test_the_cea3_migration_keeps_the_void_deck_on_the_legacy_column(tmp_path):
     """CEA-3 stored the void deck in architecture.dbf as whole floors.
 
     The CEA-4 migration carries it across unchanged rather than converting it to `height_vd`.
@@ -592,15 +592,21 @@ def test_the_cea3_migration_keeps_the_void_deck_on_the_legacy_column():
     `(floors_ag + floors_bg) / floors_ag`. Rewriting it silently shifts occupied area and
     demand for every migrated building, so a CEA-3 scenario stays on the legacy column.
 
-    The bundled reference case has a genuine 4-floor void deck on B1014, which is what makes
-    any drift here detectable at all.
+    Runs the CEA-3 migrators on a generated CEA-3 scenario with a 4-floor void deck on B1014
+    (5 storeys, 15.0 m tall), so any regression that drops or converts `void_deck` fails here.
     """
     import geopandas as gpd
 
-    from cea.tests.fixtures import ReferenceCaseLocator
+    from cea.datamanagement.format_helper.cea4_migrate import migrate_cea3_to_cea4
+    from cea.datamanagement.format_helper.cea4_migrate_db import migrate_cea3_to_cea4_db
+    from cea.tests.datamanagement.test_cea4_migrate import build_v3_scenario
 
-    locator = ReferenceCaseLocator()
-    zone = gpd.read_file(locator.get_zone_geometry()).set_index("name")
+    scenario = tmp_path / "baseline"
+    build_v3_scenario(scenario, void_deck_by_building={"B1014": 4})
+    migrate_cea3_to_cea4(str(scenario))
+    migrate_cea3_to_cea4_db(str(scenario))
+
+    zone = gpd.read_file(scenario / "inputs" / "building-geometry" / "zone.shp").set_index("name")
     building = zone.loc["B1014"]
 
     # Untouched by the migration: the CEA-3 values, exactly.

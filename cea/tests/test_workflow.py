@@ -80,7 +80,8 @@ def _run_workflow_with_prefix(config: cea.config.Configuration):
     workflow_name = os.path.splitext(os.path.basename(workflow_path))[0]
     prefix = f"{workflow_name[:12]:<12} | "
 
-    scenario_dir = Path(os.path.expanduser(config.general.project)).resolve().parent / workflow_name / "reference-case-open" / "baseline"
+    scenario_dir = Path(os.path.normpath(os.path.expanduser(config.general.project))).parent / workflow_name / "reference-case-open" / "baseline"
+    config.workflow.resume = False
     materialize_reference_case(scenario_dir, overwrite=True)
 
     original_stdout = sys.stdout
