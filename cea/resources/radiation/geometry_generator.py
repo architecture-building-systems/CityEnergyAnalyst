@@ -994,8 +994,6 @@ class ElevationMap(object):
             x,
             y,
             self.elevation_map,
-            float(self.x_coords[0]),
-            float(self.y_coords[0]),
             float(self.x_size),
             float(self.y_size),
             self.nodata,

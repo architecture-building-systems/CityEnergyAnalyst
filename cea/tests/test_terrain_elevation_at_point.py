@@ -178,6 +178,31 @@ def test_rtin_simplifies_flat_and_gentle_terrain_within_error_bound():
         assert abs(adaptive.elevation_at_point(qx, qy) - exact.elevation_at_point(qx, qy)) <= 0.1 + 1e-9
 
 
+def test_midpoint_errors_of_successive_levels_accumulate():
+    # Each midpoint offset is below max_error, but merging everything would leave (1, 1) 0.12 m off.
+    dem = np.zeros((5, 5))
+    dem[1, 1] = 0.12
+    dem[2, 2] = 0.08
+    em = grid(dem, x_size=1.0, y_size=1.0, max_error=0.1)
+    terrain = shell(em.generate_tin())
+    for row in range(5):
+        for col in range(5):
+            assert abs(em.elevation_at_point(col, row) - dem[row, col]) <= 0.1 + 1e-9
+    inter_pt, _ = calc_intersection(terrain, (1.0, 1.0, 0.0), (0, 0, 1), 1e-6)
+    assert abs(inter_pt.Z() - dem[1, 1]) <= 0.1 + 1e-9
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_every_raster_sample_is_within_max_error_of_the_mesh(seed):
+    n = 65
+    yy, xx = np.mgrid[0:n, 0:n] / (n - 1)
+    dem = 3.0 * np.sin(5.0 * xx + seed) * np.cos(4.0 * yy)
+    dem += np.random.RandomState(seed).uniform(-0.05, 0.05, (n, n))
+    em = grid(dem, x_size=1.0, y_size=-1.0, max_error=0.1)
+    surface = np.array([[em.elevation_at_point(col, -row) for col in range(n)] for row in range(n)])
+    assert np.abs(surface - dem).max() <= 0.1 + 1e-9
+
+
 def test_generate_tin_is_deterministic_across_calls():
     em = grid([[0.0, 3.0, 1.0], [1.0, 9.0, 2.0], [2.0, 4.0, 5.0]], x_size=2.0)
     assert np.array_equal(em.generate_tin(), em.generate_tin())
@@ -235,6 +260,43 @@ def test_cropped_elevation_map_matches_global_rtin_surface():
         inter_pt, _ = calc_intersection(global_shell, (cx, cy, 0.0), (0, 0, 1), 1e-6)
         assert inter_pt is not None
         assert burned_z == pytest.approx(inter_pt.Z(), abs=1e-9)
+
+
+def test_cropped_footprint_on_the_outermost_sample_line_uses_the_global_surface():
+    # The 0.08 m bump is merged away globally, but would reappear in a mesh rebuilt from the crop alone.
+    dem = np.zeros((17, 17))
+    dem[8, 16] = 0.08
+    em = grid(dem, x_size=1.0, y_size=-1.0)
+    footprint = shapely.box(15.5, -8.5, 16.5, -7.5)
+    inter_pt, _ = calc_intersection(shell(em.generate_tin()), (16.0, -8.0, 0.0), (0, 0, 1), 1e-6)
+
+    cropped = em.get_elevation_map_from_geometry(footprint)
+    assert cropped.elevation_map.shape[1] < 17
+    assert cropped.elevation_at_point(16.0, -8.0) == em.elevation_at_point(16.0, -8.0)
+    # rounding of projected coordinates must not push the point off the grid
+    assert cropped.elevation_at_point(16.0 + 1e-9, -8.0) == em.elevation_at_point(16.0, -8.0)
+    _, burned_z = burn_buildings(footprint, cropped, 1e-12)
+    assert burned_z == pytest.approx(inter_pt.Z(), abs=1e-9)
+
+
+@pytest.mark.parametrize("spacing", [0.3, 0.7, 1.1])
+def test_cropped_lookup_on_sample_lines_with_fractional_spacing(spacing):
+    # At UTM-sized origins, rounding puts a point on a sample line into different cells depending on
+    # whether it is located from the cropped or the global origin.
+    n = 33
+    dem = np.random.RandomState(0).uniform(0.0, 5.0, (n, n))
+    dem[14:17, 14:17] = np.nan
+    em = ElevationMap(dem, 460000.0 + np.arange(n) * spacing, 5200000.0 - np.arange(n) * spacing,
+                      spacing, -spacing)
+    for row in range(6, n - 6):
+        for col in range(6, n - 6):
+            x, y = em.x_coords[col], em.y_coords[row] - 0.37 * spacing
+            cropped = em.get_elevation_map_from_geometry(shapely.Point(x, y).buffer(spacing))
+            z = cropped.elevation_at_point(x, y)
+            assert z == em.elevation_at_point(x, y)
+            if z is not None:
+                expected = 0.63 * dem[row, col] + 0.37 * dem[row + 1, col]
+                assert z == pytest.approx(expected, abs=1e-6)
 
 
 def test_generate_tin_handles_nodata_and_none_nodata():

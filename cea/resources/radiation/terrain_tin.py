@@ -18,6 +18,10 @@ from scipy.spatial import Delaunay
 # while preserving ridges and splitting curved cells symmetrically into 4 triangles.
 DEFAULT_TERRAIN_MAX_ERROR_M = 0.1
 
+# Queries this close outside the raster's outermost sample line [cells] are snapped onto it, absorbing
+# floating-point rounding of large projected coordinates.
+_EDGE_SNAP_CELLS = 1e-6
+
 # Triangle occupancy bitmask flags during bottom-up RTIN error propagation:
 _HAS_VALID = np.uint8(1)
 _HAS_OUT = np.uint8(2)
@@ -182,19 +186,25 @@ class RTINView:
         x: float,
         y: float,
         local_z: np.ndarray,
-        local_x0: float,
-        local_y0: float,
         x_size: float,
         y_size: float,
         nodata: float | None,
     ) -> float | None:
-        """Evaluate terrain elevation [m] at ``(x, y)`` by descending the RTIN binary triangle tree."""
-        fx_local = (x - local_x0) / x_size
-        fy_local = (y - local_y0) / y_size
-        col_l, row_l = math.floor(fx_local), math.floor(fy_local)
-        nrows, ncols = local_z.shape
-        if not (0 <= col_l < ncols - 1 and 0 <= row_l < nrows - 1):
+        """Evaluate terrain elevation [m] at ``(x, y)`` by descending the RTIN binary triangle tree.
+
+        The cell is located from the global raster origin, also on cropped views, so that the validated
+        cell is always the one the descent ends in. Points on the outermost sample lines belong to the
+        adjacent cell inside the view.
+        """
+        fx = (x - self.global_x0) / x_size
+        fy = (y - self.global_y0) / y_size
+        if not (self.c0 - _EDGE_SNAP_CELLS <= fx <= self.c1 + _EDGE_SNAP_CELLS
+                and self.r0 - _EDGE_SNAP_CELLS <= fy <= self.r1 + _EDGE_SNAP_CELLS):
             return None
+        fx = min(max(fx, self.c0), self.c1)
+        fy = min(max(fy, self.r0), self.r1)
+        col_l = min(math.floor(fx), self.c1 - 1) - self.c0
+        row_l = min(math.floor(fy), self.r1 - 1) - self.r0
 
         corners = (
             local_z[row_l, col_l],
@@ -206,8 +216,6 @@ class RTINView:
             return None
 
         S = self.size
-        fx = (x - self.global_x0) / x_size
-        fy = (y - self.global_y0) / y_size
         # Tie-break points lying directly on a cell boundary toward the containing valid cell's centre
         # so queries along an edge bordering a nodata gap never step into the gap cell.
         cc_x = self.c0 + col_l + 0.5
@@ -276,9 +284,13 @@ def build_rtin_hierarchy(elevation_map: np.ndarray, valid: np.ndarray) -> RTINHi
         z_mid  = (z_00 + z_10 + z_01 + z_11) / 4                         [m]
         e_cell = |z_mid - (z_A + z_B) / 2| = |(z_00 + z_11) - (z_10 + z_01)| / 4  [m]
 
-    Monotonic bottom-up RTIN midpoint error propagation across quadtree scales ``s = 1, 2, ..., 2^(k-1)``::
+    Bottom-up RTIN midpoint error accumulation across quadtree scales ``s = 1, 2, ..., 2^(k-1)``::
 
-        e(M) = max(|z(M) - (z(A) + z(B)) / 2|, max_{child c of diamond(M)} e(M_c))  [m]
+        e(M) = |z(M) - (z(A) + z(B)) / 2| + max_{child c of diamond(M)} e(M_c)  [m]
+
+    Summing (rather than taking the maximum) matters because midpoint offsets of successive levels can
+    add up: ``e(M)`` is then an upper bound on the vertical deviation of an unsplit triangle from every
+    raster sample it covers.
 
     Rasters with arbitrary ``(nrows, ncols)`` are embedded into ``[0, 2^k]^2`` where
     ``2^k >= max(nrows - 1, ncols - 1)``. Triangles straddling the raster boundary or touching
@@ -366,7 +378,7 @@ def build_rtin_hierarchy(elevation_map: np.ndarray, valid: np.ndarray) -> RTINHi
         h_has_valid[1:, :] |= (bot_st & _HAS_VALID) != 0
         h_must_split[1:, :] |= (bot_st == _MIXED_VALID_OUT) | ((bot_st & _HAS_GAP) != 0)
 
-        h_err = np.where(h_must_split, np.inf, np.where(h_has_valid, np.maximum(h_err, h_local), 0.0))
+        h_err = np.where(h_must_split, np.inf, np.where(h_has_valid, h_err + h_local, 0.0))
         err_grid[hr, hc] = h_err
 
         # Vertical edge midpoints: r = s, 3s, ..., S - s; c = 0, 2s, ..., S
@@ -384,7 +396,7 @@ def build_rtin_hierarchy(elevation_map: np.ndarray, valid: np.ndarray) -> RTINHi
         v_has_valid[:, 1:] |= (right_st & _HAS_VALID) != 0
         v_must_split[:, 1:] |= (right_st == _MIXED_VALID_OUT) | ((right_st & _HAS_GAP) != 0)
 
-        v_err = np.where(v_must_split, np.inf, np.where(v_has_valid, np.maximum(v_err, v_local), 0.0))
+        v_err = np.where(v_must_split, np.inf, np.where(v_has_valid, v_err + v_local, 0.0))
         err_grid[vr, vc] = v_err
 
         # Propagate shared edge errors into the 2 diagonal triangles of each 2s x 2s block
@@ -416,7 +428,7 @@ def build_rtin_hierarchy(elevation_map: np.ndarray, valid: np.ndarray) -> RTINHi
             np.where(new_s0 == _HAS_OUT, 0.0, child_e0),
             np.where(new_s1 == _HAS_OUT, 0.0, child_e1),
         )
-        c_err = np.where(c_must_split, np.inf, np.where(c_has_valid, np.maximum(c_child, c_local), 0.0))
+        c_err = np.where(c_must_split, np.inf, np.where(c_has_valid, c_child + c_local, 0.0))
         err_grid[cr, cc] = c_err
 
         tri0_st, tri1_st = new_s0, new_s1
