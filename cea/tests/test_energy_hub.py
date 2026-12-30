@@ -412,13 +412,15 @@ def test_chp_output_and_cooling_tower_share_only_attributable_meters(scenario):
     assert condenser['meter']['source_columns'] == ['Qcs_sys_kWh']
     nodes = {n['id']: n for n in graph['nodes']}
     chiller, = nodes['space_cooling:primary']['ratings']
+    assert chiller['value'] == 4  # The analysis's own COP, not the database's.
     assert (chiller['column'], chiller['label'], chiller['format'], chiller['unit']) == (
         'min_eff_rating', 'COP', 'ratio', '[W_th/W_el]')
     tower, = nodes['cooling-tower']['ratings']
     assert (tower['column'], tower['format']) == ('aux_power', 'percent') and tower['value'] > 0
     assert {r['column'] for r in nodes['space_heating:primary']['ratings']} == {'therm_eff_design', 'elec_eff_design'}
     heat_pump, = nodes['hot_water:primary']['ratings']
-    assert (heat_pump['label'], heat_pump['format']) == ('Seasonal COP', 'ratio') and heat_pump['value'] > 1
+    # The analysis saved no efficiency for this heat pump or the tower, so theirs are today's.
+    assert (heat_pump['label'], heat_pump['format']) == ('Seasonal COP (current database)', 'ratio') and heat_pump['value'] > 1
     assert sum(1 for e in graph['edges'] if e['meter']) == 4
 
 
@@ -440,3 +442,48 @@ def test_network_substation_meters_only_connected_buildings(scenario):
             [{'date': '2020-01-01 00:00:00', 'Qhs_dh_W': 2500}])
     a, b = deliveries()
     assert a['values'] == [2.5] and a['column'] == 'Qhs_dh_W' and b is None
+
+
+def test_a_failed_solar_retry_keeps_the_original_error(scenario, monkeypatch):
+    import cea.analysis.energy_hub as hub_module
+    locator, config, _ = scenario
+    csv(locator.get_demand_results_file('A'), [{'date': '2020-01-01 00:00:00', 'Qww_sys_kWh': 1.}])
+    csv(Path(locator.get_potentials_solar_folder()) / 'SC_ET_total.csv', [{'energy': 8}])
+    config.solar_technology.panels_on_roof = 'SC_ET'
+
+    def calculate(name, locator, config, *_):
+        raise ValueError('Run solar-collector first.' if config.solar_technology.panels_on_roof
+                         else 'No SC panel is configured.')
+
+    monkeypatch.setattr(hub_module, 'calculate_building_final_energy', calculate)
+    notes = ' '.join(energy_hub(locator, config, ['A'])['graphs'][0]['notes'])
+    assert 'Run solar-collector first.' in notes and 'No SC panel is configured.' not in notes
+
+
+@pytest.mark.parametrize('day', [None, 1])
+def test_boosters_from_another_period_are_unknown(scenario, day):
+    locator, config, _ = scenario
+    heating = pd.read_csv(locator.get_database_assemblies_supply_heating())
+    props = pd.read_csv(locator.get_building_supply())
+    props['supply_type_hs'] = heating.loc[heating.scale == 'DISTRICT', 'code'].iloc[0]
+    original = pd.read_csv(locator.get_database_archetypes_construction_type()).iloc[0].supply_type_hs
+    props.to_csv(locator.get_building_supply(), index=False)
+    config.final_energy.hs_booster_type_building = original
+    locator.write_network_connectivity('north', {'networks': {'DH': {'per_building_services': {'A': ['space_heating']}}}})
+    csv(locator.get_demand_results_file('A'), pd.DataFrame({
+        'date': get_date_range_hours_from_year(2021), 'Qhs_sys_kWh': 3., 'Qww_sys_kWh': 1., 'Qww_kWh': .75,
+        'Qcs_sys_kWh': 0., 'E_sys_kWh': 4.}))
+
+    def meters(year):
+        csv(locator.get_thermal_network_substation_results_file('A', 'DH', 'north'), pd.DataFrame({
+            'date': get_date_range_hours_from_year(year), 'Qhs_dh_W': 2000., 'Qww_dh_W': 0.,
+            'Qhs_booster_W': 1000., 'Qww_booster_W': 0.}))
+        graph = energy_hub(locator, config, ['A'], network_name='north', day=day)['graphs'][0]
+        boosters = [e['meter'] for e in graph['edges'] if 'space_heating:booster' in (e['source'], e['target'])]
+        electricity = next(n['meter'] for n in graph['nodes'] if n['id'] == 'electricity')
+        return boosters, electricity, ' '.join(graph['notes'])
+
+    boosters, electricity, notes = meters(2021)
+    assert len(boosters) == 2 and all(boosters) and electricity and 'different periods' not in notes
+    boosters, electricity, notes = meters(2019)
+    assert len(boosters) == 2 and not any(boosters) and electricity and 'different periods' in notes

@@ -332,8 +332,16 @@ def _device(hub: Hub, key: str, code: str | None, system: System, role: str | No
     names = (metadata['description'], record.get('type'), metadata.get('type'), category, code)
     label = next((name.strip() for name in names if isinstance(name, str) and name.strip() not in ('', '-')),
                  str(system.get('assembly_code') or 'Component'))
-    return hub.node(key, label, 'equipment', **metadata, component=code, table=table, role=role,
-                    ratings=_ratings(table, record))
+    ratings = _ratings(table, record)
+    if hub.historical:
+        # An analysis saves only the efficiency Final Energy used, which is the first rating.
+        saved = metadata.get('efficiency')
+        for position, rating in enumerate(ratings):
+            if position == 0 and saved is not None:
+                rating['value'] = float(saved)
+            else:
+                rating['label'] += ' (current database)'
+    return hub.node(key, label, 'equipment', **metadata, component=code, table=table, role=role, ratings=ratings)
 
 
 def _ratings(table: str | None, record: dict[str, Any]) -> list[Item]:
@@ -538,10 +546,9 @@ def _final_energy(hub: Hub, config: Configuration) -> Result | None:
         # Missing solar potentials should not hide the building's other energy inputs.
         for panel in panels:
             setattr(config.solar_technology, panel, None)
-        data, retry_error = calculate()
+        data, _ = calculate()  # Without panels the retry's own error would mislead.
         if data is not None:
             hub.notes.append(f'Solar generation is unknown. {error}')
-        error = retry_error or error
     if data is None:
         hub.notes.append(f'Energy inputs are unknown because Final Energy cannot be calculated. {error}')
         return None
@@ -585,11 +592,16 @@ def _results(hub: Hub, config: Configuration, membership: dict[str, Any]) -> Dat
         network_data = datasets.get(kind)
         if network_data and demand and not network_data['dates'].equals(demand['dates']):
             hub.notes.append(f'{kind} substation and Demand results cover different periods.')
-            if not selection.day:
-                del datasets[kind]
+            aligned = network_data['dates'].eq(demand['dates']) & bool(selection.day)
+            if selection.day:
+                network_data['values'].loc[~aligned.reindex(network_data['values'].index, fill_value=False)] = float('nan')
             else:
-                aligned = network_data['dates'].eq(demand['dates']).reindex(network_data['values'].index, fill_value=False)
-                network_data['values'].loc[~aligned] = float('nan')
+                del datasets[kind]
+            final = datasets.get('final')
+            if kind == 'DH' and final and final['calculated']:
+                # Final Energy reads the boosters from the same substation file, by row position.
+                boosters = [column for column in final['values'] if '_booster_' in column]
+                final['values'].loc[~aligned.reindex(final['values'].index, fill_value=False), boosters] = float('nan')
     return datasets
 
 
