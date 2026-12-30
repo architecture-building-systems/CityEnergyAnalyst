@@ -16,7 +16,6 @@ The repository of cea, which can be opened from Pycharm contains the next set of
   - resources
   - technologies
   - utilities
-  - examples
   - tests
 
 - docs
@@ -74,11 +73,6 @@ cea/utilities
 ~~~~~~~~~~~~~
 
 Contains functions needed by any other script frequently.
-
-cea/examples
-~~~~~~~~~~~~
-
-Contains an open source case study to test the cea.
 
 cea/tests
 ~~~~~~~~~

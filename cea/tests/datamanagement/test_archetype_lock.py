@@ -32,9 +32,9 @@ from cea.datamanagement.archetype_lock import _read_computed_values
 
 @pytest.fixture(scope="module")
 def locator():
-    from cea.inputlocator import ReferenceCaseOpenLocator
+    from cea.tests.fixtures import ReferenceCaseLocator
 
-    return ReferenceCaseOpenLocator()
+    return ReferenceCaseLocator()
 
 
 # --------------------------------------------------------------------------- lock state
@@ -145,9 +145,10 @@ def test_read_computed_values_normalises_missing_to_none(tmp_path):
     import math
     import shutil
 
-    from cea.inputlocator import InputLocator, ReferenceCaseOpenLocator
+    from cea.inputlocator import InputLocator
+    from cea.tests.fixtures import ReferenceCaseLocator
 
-    source = ReferenceCaseOpenLocator()
+    source = ReferenceCaseLocator()
     scenario_copy = tmp_path / "scenario"
     shutil.copytree(source.scenario, scenario_copy)
     isolated = InputLocator(str(scenario_copy))
@@ -587,9 +588,9 @@ def locator_losing_its_zone(monkeypatch):
 
     Its own copy, because the module's `locator` is shared between tests.
     """
-    from cea.inputlocator import ReferenceCaseOpenLocator
+    from cea.tests.fixtures import ReferenceCaseLocator
 
-    own_locator = ReferenceCaseOpenLocator()
+    own_locator = ReferenceCaseLocator()
     write_lock(own_locator, locked=True)
     read_lock = archetype_lock.read_lock
 

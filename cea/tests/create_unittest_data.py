@@ -20,7 +20,7 @@ from cea.config import Configuration, DEFAULT_CONFIG
 from cea.demand.building_properties import BuildingProperties
 from cea.demand.occupancy import occupancy_main
 from cea.demand.thermal_loads import calc_thermal_loads
-from cea.inputlocator import ReferenceCaseOpenLocator
+from cea.tests.fixtures import ReferenceCaseLocator, write_synthetic_radiation
 from cea.utilities import epwreader
 from cea.utilities.date import get_date_range_hours_from_year
 
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 # FIXME: Duplicated code with cea/tests/test_calc_thermal_loads.py
 def main(output_file):
     config = Configuration(DEFAULT_CONFIG)
-    locator = ReferenceCaseOpenLocator()
+    locator = ReferenceCaseLocator()
 
     config.project = locator.project_path
     config.scenario = locator.scenario
@@ -42,6 +42,7 @@ def main(output_file):
 
     year = weather_data['year'][0]
     date_range = get_date_range_hours_from_year(year)
+    write_synthetic_radiation(locator, date_range)
     use_dynamic_infiltration_calculation = config.demand.use_dynamic_infiltration_calculation
     debug = config.debug
     building_properties = BuildingProperties(locator, epwreader.epw_reader(locator.get_weather_file()))

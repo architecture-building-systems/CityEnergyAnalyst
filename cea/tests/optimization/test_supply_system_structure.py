@@ -29,7 +29,9 @@ class TestFindConvertibleEnergyCarriers(unittest.TestCase):
         """Set up resources shared across all test cases."""
         # Initialize minimal CEA environment
         cls.config = cea.config.Configuration(cea.config.DEFAULT_CONFIG)
-        cls.locator = cea.inputlocator.ReferenceCaseOpenLocator()
+        from cea.tests.fixtures import ReferenceCaseLocator
+
+        cls.locator = ReferenceCaseLocator()
 
         # Set optimization_new config values needed for component initialization
         cls.config.thermal_network.network_type = ['DC']
@@ -163,7 +165,9 @@ class TestPassiveComponentSelection(unittest.TestCase):
         """Set up resources shared across all test cases."""
         # Initialize minimal CEA environment
         cls.config = cea.config.Configuration(cea.config.DEFAULT_CONFIG)
-        cls.locator = cea.inputlocator.ReferenceCaseOpenLocator()
+        from cea.tests.fixtures import ReferenceCaseLocator
+
+        cls.locator = ReferenceCaseLocator()
 
         # Set optimization_new config values
         cls.config.thermal_network.network_type = ['DC']
@@ -553,7 +557,9 @@ class TestSupplySystemBuildWithUserSelection(unittest.TestCase):
     def setUpClass(cls):
         """Set up resources shared across all test cases."""
         cls.config = cea.config.Configuration(cea.config.DEFAULT_CONFIG)
-        cls.locator = cea.inputlocator.ReferenceCaseOpenLocator()
+        from cea.tests.fixtures import ReferenceCaseLocator
+
+        cls.locator = ReferenceCaseLocator()
 
         # Set optimization_new config values
         cls.config.thermal_network.network_type = ['DC']

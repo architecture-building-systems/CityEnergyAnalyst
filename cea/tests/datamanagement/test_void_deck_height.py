@@ -271,9 +271,9 @@ def test_embodied_emissions_run_end_to_end_and_exclude_the_void_deck():
     import pandas as pd
 
     from cea.analysis.lca.embodied import lca_embodied
-    from cea.inputlocator import ReferenceCaseOpenLocator
+    from cea.tests.fixtures import ReferenceCaseLocator
 
-    locator = ReferenceCaseOpenLocator()
+    locator = ReferenceCaseLocator()
     lca_embodied(2050, locator)
 
     import geopandas as gpd
@@ -597,9 +597,9 @@ def test_the_cea3_migration_keeps_the_void_deck_on_the_legacy_column():
     """
     import geopandas as gpd
 
-    from cea.inputlocator import ReferenceCaseOpenLocator
+    from cea.tests.fixtures import ReferenceCaseLocator
 
-    locator = ReferenceCaseOpenLocator()
+    locator = ReferenceCaseLocator()
     zone = gpd.read_file(locator.get_zone_geometry()).set_index("name")
     building = zone.loc["B1014"]
 

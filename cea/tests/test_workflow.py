@@ -70,12 +70,18 @@ class PrefixedWriter:
 
 def _run_workflow_with_prefix(config: cea.config.Configuration):
     """Run a workflow with prefixed stdout/stderr output."""
+    from pathlib import Path
+    from cea.tests.fixtures import materialize_reference_case
+
     # Ensure UTF-8 encoding before wrapping streams (fixes Windows cp1252 issues)
     _ensure_utf8_streams()
 
     workflow_path = config.workflow.workflow
     workflow_name = os.path.splitext(os.path.basename(workflow_path))[0]
     prefix = f"{workflow_name[:12]:<12} | "
+
+    scenario_dir = Path(os.path.expanduser(config.general.project)).resolve().parent / workflow_name / "reference-case-open" / "baseline"
+    materialize_reference_case(scenario_dir, overwrite=True)
 
     original_stdout = sys.stdout
     original_stderr = sys.stderr

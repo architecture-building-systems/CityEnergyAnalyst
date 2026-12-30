@@ -13,7 +13,7 @@ from cea.config import DEFAULT_CONFIG, Configuration
 from cea.demand.building_properties import BuildingProperties
 from cea.demand.occupancy import occupancy_main
 from cea.demand.thermal_loads import calc_thermal_loads
-from cea.inputlocator import ReferenceCaseOpenLocator
+from cea.tests.fixtures import ReferenceCaseLocator, write_synthetic_radiation
 from cea.utilities import epwreader
 from cea.utilities.date import get_date_range_hours_from_year
 
@@ -36,8 +36,8 @@ class TestCalcThermalLoads(unittest.TestCase):
         cls.test_config = configparser.ConfigParser()
         cls.test_config.read(os.path.join(os.path.dirname(__file__), 'test_calc_thermal_loads.config'))
 
-        # Extract reference case
-        cls.locator = ReferenceCaseOpenLocator()
+        # Materialize reference case and generate deterministic synthetic radiation inputs
+        cls.locator = ReferenceCaseLocator()
 
         cls.config = Configuration(DEFAULT_CONFIG)
         cls.config.scenario = cls.locator.scenario
@@ -45,6 +45,7 @@ class TestCalcThermalLoads(unittest.TestCase):
             ['year', 'drybulb_C', 'wetbulb_C', 'relhum_percent', 'windspd_ms', 'skytemp_C']]
         year = cls.weather_data['year'][0]
         cls.date_range = get_date_range_hours_from_year(year)
+        write_synthetic_radiation(cls.locator, cls.date_range)
 
         cls.building_properties = BuildingProperties(cls.locator, epwreader.epw_reader(cls.locator.get_weather_file()))
         cls.use_dynamic_infiltration_calculation = cls.config.demand.use_dynamic_infiltration_calculation

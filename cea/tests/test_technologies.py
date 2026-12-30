@@ -10,8 +10,8 @@ import json
 import itertools
 import os
 import cea.inputlocator
-import cea.examples
 import cea.config
+from cea.tests.fixtures import ReferenceCaseLocator
 from cea.technologies.cooling_tower import calc_CT_partload_factor, calc_CT
 from cea.technologies.storage_tank_pcm import Storage_tank_PCM
 
@@ -21,7 +21,7 @@ class TestColdPcmThermalStorage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         # define folder location of reference case of CEA
-        cls.locator = cea.inputlocator.ReferenceCaseOpenLocator()
+        cls.locator = ReferenceCaseLocator()
 
         # importing default config of CEA
         cls.config = cea.config.Configuration(cea.config.DEFAULT_CONFIG)

@@ -4,13 +4,14 @@
 import unittest
 import os
 import pickle
-import cea.inputlocator
 
 class TestInputLocator(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.locator = cea.inputlocator.ReferenceCaseOpenLocator()
+        from cea.tests.fixtures import ReferenceCaseLocator
+
+        cls.locator = ReferenceCaseLocator()
 
     def test_weather_names(self):
         self.assertTrue(len(self.locator.get_weather_names()) > 0)

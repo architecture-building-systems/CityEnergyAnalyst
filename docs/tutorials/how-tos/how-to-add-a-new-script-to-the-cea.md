@@ -4,7 +4,7 @@ This guide walks you through extending CEA with a new script.
 
 The four steps are:
 
-1. **Start from the template** at `cea/examples/template.py`.
+1. **Start from the template** below.
 2. **Develop your script** — follow the CEA conventions.
 3. **Register the script** in `cea/scripts.yml`.
 4. **Declare any parameters** in `cea/default.config`.
@@ -13,9 +13,31 @@ The four steps are:
 
 ## Step 1: Start from the template
 
-Copy `cea/examples/template.py` into a sensible location under `cea/` (e.g. `cea/analysis/my_feature/main.py`). If you create a new subfolder, add an empty `__init__.py` so Python treats it as a package.
+Create a new file in a sensible location under `cea/` (e.g. `cea/analysis/my_feature/main.py`). If you create a new subfolder, add an empty `__init__.py` so Python treats it as a package.
 
-Rename the copied file to something descriptive (snake_case). You should now be able to run it with:
+```python
+"""Short description of what your script does, why, and any literature references."""
+
+import cea.config
+import cea.inputlocator
+
+
+def my_feature(locator, config):
+    """Core logic — keep pure physics calculations in separate auditable modules."""
+    pass
+
+
+def main(config: cea.config.Configuration):
+    """CLI/dashboard entry point invoked by ``cea/scripts.yml``."""
+    locator = cea.inputlocator.InputLocator(config.scenario)
+    my_feature(locator, config)
+
+
+if __name__ == "__main__":
+    main(cea.config.Configuration())
+```
+
+You should now be able to run it with:
 
 ```bash
 pixi run python -m cea.analysis.my_feature.main
@@ -24,19 +46,8 @@ pixi run python -m cea.analysis.my_feature.main
 Inside the template you'll find:
 
 - A module-level docstring — update it with what your script does and why (include references to publications).
-- A `__author__` / `__credits__` / `__copyright__` block — update it with your name and the year.
-- A core function (named `template`) — rename it to match the module name. This is where the work happens.
+- A core function (`my_feature`) — rename it to match the module name. This is where the work happens.
 - A `main(config: cea.config.Configuration)` entry point — this is what `cea/scripts.yml` invokes.
-
-Inside `main`, build an `InputLocator` and call your core function:
-
-```python
-def main(config: cea.config.Configuration):
-    locator = cea.inputlocator.InputLocator(config.scenario)
-    my_feature(locator, config)
-```
-
-If your function ends up with more than a few parameters, pass `config` (or specific values from it) directly instead — long argument lists are hard to maintain.
 
 ---
 

@@ -459,7 +459,7 @@ class Envelope(BaseAssemblyDatabase):
             # as float: a column read as all-zero ints cannot take a derived value in place.
             for c in derived_cols:
                 if c not in df.columns:
-                    df[c] = None
+                    df[c] = float("nan")
                 else:
                     df[c] = pd.to_numeric(df[c], errors="coerce").astype(float)
 

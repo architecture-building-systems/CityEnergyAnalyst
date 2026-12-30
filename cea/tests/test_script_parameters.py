@@ -74,7 +74,7 @@ def test_script_takes_scenario_path(config):
     # general:scenario -- the reserved active-scenario path
     assert script_takes_scenario_path('demand', config) is True
     # a script with no 'scenario' parameter at all
-    assert script_takes_scenario_path('extract-reference-case', config) is False
+    assert script_takes_scenario_path('test', config) is False
 
     with pytest.raises(cea.ScriptNotFoundException):
         script_takes_scenario_path('no-such-script', config)
@@ -89,11 +89,11 @@ def test_resolve_job_scenario(config):
         resolve_job_scenario('demand', config, None)
     assert exc_info.value.status_code == 400
 
-    # extract-reference-case doesn't take a ScenarioParameter -- no override, and no 400
+    # test doesn't take a ScenarioParameter -- no override, and no 400
     # even when there is no scenario context (this is the guarantee that scenario-less
     # scripts keep working after this change)
-    assert resolve_job_scenario('extract-reference-case', config, '/root/proj/baseline') is None
-    assert resolve_job_scenario('extract-reference-case', config, None) is None
+    assert resolve_job_scenario('test', config, '/root/proj/baseline') is None
+    assert resolve_job_scenario('test', config, None) is None
 
     # unknown script -> 422
     with pytest.raises(HTTPException) as exc_info:

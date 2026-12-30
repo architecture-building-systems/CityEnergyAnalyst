@@ -106,7 +106,9 @@ cea = [
     "kpi/definitions/*.yml",
 
     # Data files
-    "examples/*.zip",
+    "tests/fixtures/**/*.geojson",
+    "tests/fixtures/**/*.json",
+    "tests/fixtures/**/*.csv",
     # TODO: Move generate weather data script to scripts directory, should not be in package
     "datamanagement/weather_helper/weather.geojson",
     "databases/**/*.csv",

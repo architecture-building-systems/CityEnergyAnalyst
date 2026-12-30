@@ -23,10 +23,11 @@ def fresh_locator():
     """An isolated copy of the reference case -- these tests delete/empty tables, which must
     not leak into any other test.
     """
-    from cea.inputlocator import InputLocator, ReferenceCaseOpenLocator
+    from cea.inputlocator import InputLocator
+    from cea.tests.fixtures import ReferenceCaseLocator
 
     scenario = os.path.join(tempfile.mkdtemp(), "baseline")
-    shutil.copytree(ReferenceCaseOpenLocator().scenario, scenario)
+    shutil.copytree(ReferenceCaseLocator().scenario, scenario)
     return InputLocator(scenario)
 
 

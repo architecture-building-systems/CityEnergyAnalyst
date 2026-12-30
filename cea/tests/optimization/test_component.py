@@ -70,7 +70,9 @@ class TestComponent(unittest.TestCase):
     def setUpClass(cls):
         """Set up test fixtures for Component."""
         cls.config = cea.config.Configuration(cea.config.DEFAULT_CONFIG)
-        cls.locator = cea.inputlocator.ReferenceCaseOpenLocator()
+        from cea.tests.fixtures import ReferenceCaseLocator
+
+        cls.locator = ReferenceCaseLocator()
 
         cls.mock_domain = Mock()
         cls.mock_domain.config = cls.config
@@ -334,7 +336,9 @@ class TestAbsorptionChiller(unittest.TestCase):
     def setUpClass(cls):
         """Set up test fixtures for AbsorptionChiller."""
         cls.config = cea.config.Configuration(cea.config.DEFAULT_CONFIG)
-        cls.locator = cea.inputlocator.ReferenceCaseOpenLocator()
+        from cea.tests.fixtures import ReferenceCaseLocator
+
+        cls.locator = ReferenceCaseLocator()
 
         cls.mock_domain = Mock()
         cls.mock_domain.config = cls.config
@@ -610,7 +614,9 @@ class TestVapourCompressionChiller(unittest.TestCase):
     def setUpClass(cls):
         """Set up test fixtures for VapourCompressionChiller."""
         cls.config = cea.config.Configuration(cea.config.DEFAULT_CONFIG)
-        cls.locator = cea.inputlocator.ReferenceCaseOpenLocator()
+        from cea.tests.fixtures import ReferenceCaseLocator
+
+        cls.locator = ReferenceCaseLocator()
 
         cls.mock_domain = Mock()
         cls.mock_domain.config = cls.config
@@ -718,7 +724,9 @@ class TestAirConditioner(unittest.TestCase):
     def setUpClass(cls):
         """Set up test fixtures for AirConditioner."""
         cls.config = cea.config.Configuration(cea.config.DEFAULT_CONFIG)
-        cls.locator = cea.inputlocator.ReferenceCaseOpenLocator()
+        from cea.tests.fixtures import ReferenceCaseLocator
+
+        cls.locator = ReferenceCaseLocator()
 
         cls.mock_domain = Mock()
         cls.mock_domain.config = cls.config
@@ -826,7 +834,9 @@ class TestBoiler(unittest.TestCase):
     def setUpClass(cls):
         """Set up test fixtures for Boiler."""
         cls.config = cea.config.Configuration(cea.config.DEFAULT_CONFIG)
-        cls.locator = cea.inputlocator.ReferenceCaseOpenLocator()
+        from cea.tests.fixtures import ReferenceCaseLocator
+
+        cls.locator = ReferenceCaseLocator()
 
         cls.mock_domain = Mock()
         cls.mock_domain.config = cls.config
@@ -934,7 +944,9 @@ class TestCogenPlant(unittest.TestCase):
     def setUpClass(cls):
         """Set up test fixtures for CogenPlant."""
         cls.config = cea.config.Configuration(cea.config.DEFAULT_CONFIG)
-        cls.locator = cea.inputlocator.ReferenceCaseOpenLocator()
+        from cea.tests.fixtures import ReferenceCaseLocator
+
+        cls.locator = ReferenceCaseLocator()
 
         cls.mock_domain = Mock()
         cls.mock_domain.config = cls.config
@@ -1042,7 +1054,9 @@ class TestHeatPump(unittest.TestCase):
     def setUpClass(cls):
         """Set up test fixtures for HeatPump."""
         cls.config = cea.config.Configuration(cea.config.DEFAULT_CONFIG)
-        cls.locator = cea.inputlocator.ReferenceCaseOpenLocator()
+        from cea.tests.fixtures import ReferenceCaseLocator
+
+        cls.locator = ReferenceCaseLocator()
 
         cls.mock_domain = Mock()
         cls.mock_domain.config = cls.config
@@ -1150,7 +1164,9 @@ class TestCoolingTower(unittest.TestCase):
     def setUpClass(cls):
         """Set up test fixtures for CoolingTower."""
         cls.config = cea.config.Configuration(cea.config.DEFAULT_CONFIG)
-        cls.locator = cea.inputlocator.ReferenceCaseOpenLocator()
+        from cea.tests.fixtures import ReferenceCaseLocator
+
+        cls.locator = ReferenceCaseLocator()
 
         cls.mock_domain = Mock()
         cls.mock_domain.config = cls.config
@@ -1258,7 +1274,9 @@ class TestPowerTransformer(unittest.TestCase):
     def setUpClass(cls):
         """Set up test fixtures for PowerTransformer."""
         cls.config = cea.config.Configuration(cea.config.DEFAULT_CONFIG)
-        cls.locator = cea.inputlocator.ReferenceCaseOpenLocator()
+        from cea.tests.fixtures import ReferenceCaseLocator
+
+        cls.locator = ReferenceCaseLocator()
 
         cls.mock_domain = Mock()
         cls.mock_domain.config = cls.config
@@ -1392,7 +1410,9 @@ class TestHeatExchanger(unittest.TestCase):
     def setUpClass(cls):
         """Set up test fixtures for HeatExchanger."""
         cls.config = cea.config.Configuration(cea.config.DEFAULT_CONFIG)
-        cls.locator = cea.inputlocator.ReferenceCaseOpenLocator()
+        from cea.tests.fixtures import ReferenceCaseLocator
+
+        cls.locator = ReferenceCaseLocator()
 
         cls.mock_domain = Mock()
         cls.mock_domain.config = cls.config

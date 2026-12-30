@@ -27,9 +27,9 @@ from cea.interfaces.dashboard.api.inputs import (
 
 @pytest.fixture(scope="module")
 def locator():
-    from cea.inputlocator import ReferenceCaseOpenLocator
+    from cea.tests.fixtures import ReferenceCaseLocator
 
-    return ReferenceCaseOpenLocator()
+    return ReferenceCaseLocator()
 
 
 def load(scenario):
