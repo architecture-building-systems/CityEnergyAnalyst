@@ -12,6 +12,13 @@ from cea.resources.radiation.surface_areas import SURFACE_DIRECTION_LABELS, read
 
 DATES = pd.date_range("2020-01-01", periods=2, freq="h")
 
+# Areas of the building in the `locator` fixture, written out so that they do not depend on the reader under test
+EXPECTED_AREAS = {
+    "walls_east_m2": 0.0, "walls_north_m2": 0.0, "walls_south_m2": 15.12, "walls_west_m2": 0.0,
+    "windows_east_m2": 7.5, "windows_north_m2": 0.0, "windows_south_m2": 0.0, "windows_west_m2": 0.0,
+    "roofs_top_m2": 20.0, "undersides_bottom_m2": 16.0,
+}
+
 
 class _Locator:
     def __init__(self, root):
@@ -29,23 +36,23 @@ class _Locator:
 
 @pytest.fixture
 def locator(tmp_path):
-    """Current-format results of a building without windows: areas are only in the geometry file."""
+    """Current-format results of a building with windows on one side: areas are only in the geometry file."""
     locator = _Locator(tmp_path)
     geometry = pd.DataFrame({
-        "SURFACE": ["srf0", "srf1", "srf2", "srf3"],
-        "TYPE": ["walls", "walls", "roofs", "undersides"],
-        "orientation": ["south", "south", "top", "bottom"],
-        "AREA_m2": [10.123, 5.001, 20.0, 16.0],
+        "SURFACE": ["srf0", "srf1", "srf2", "srf3", "srf4"],
+        "TYPE": ["walls", "walls", "roofs", "undersides", "windows"],
+        "orientation": ["south", "south", "top", "bottom", "east"],
+        "AREA_m2": [10.123, 5.001, 20.0, 16.0, 7.5],
     })
     geometry.to_csv(locator.get_radiation_metadata("B1"), index=False)
-    sensor_values = pd.DataFrame([[100.0, 200.0]] * 4, index=geometry["SURFACE"])
+    sensor_values = pd.DataFrame([[100.0, 200.0]] * 5, index=geometry["SURFACE"])
     daysim.write_aggregated_results("B1", sensor_values, locator, DATES)
     return locator
 
 
 def _convert_to_old_format(locator, drop=()):
     """Repeat the areas on every hourly row and remove the geometry file, so they can only come from there."""
-    areas = read_surface_areas(locator, "B1").drop(list(drop))
+    areas = {column: area for column, area in EXPECTED_AREAS.items() if column not in drop}
     path = locator.get_radiation_building("B1")
     pd.read_csv(path).assign(**areas).to_csv(path, index=False)
     (locator.root / "B1_geometry.csv").unlink()
@@ -57,17 +64,12 @@ def test_hourly_results_have_no_areas(locator):
 
 
 def test_areas_from_geometry(locator):
-    areas = read_surface_areas(locator, "B1")
-    assert set(areas.index) == {f"{label}_m2" for label in SURFACE_DIRECTION_LABELS}
-    assert areas["walls_south_m2"] == 15.12
-    assert areas["undersides_bottom_m2"] == 16.0
-    assert areas["windows_north_m2"] == 0.0
+    assert read_surface_areas(locator, "B1").to_dict() == EXPECTED_AREAS
 
 
 def test_old_format_gives_same_areas(locator):
-    expected = read_surface_areas(locator, "B1")
     _convert_to_old_format(locator)
-    pd.testing.assert_series_equal(read_surface_areas(locator, "B1"), expected, check_names=False)
+    assert read_surface_areas(locator, "B1").to_dict() == EXPECTED_AREAS
 
 
 def test_old_format_without_undersides(locator):
