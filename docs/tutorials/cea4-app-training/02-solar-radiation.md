@@ -50,6 +50,10 @@ The noise can be removed by setting `rad-ab`, `rad-dj` and `rad-sj` to 0 togethe
 
 Use the all-zero combination only for testing or QA, for example to confirm that a change to geometry or configuration did not alter the radiation results.
 
+### Terrain Meshing
+
+`terrain.tif` is triangulated deterministically using an adaptive Right-Triangulated Irregular Network (RTIN) with a `0.1 m` vertical error tolerance, which simplifies flat and gently sloping areas while splitting curved cells symmetrically into four triangles around their centre point. Building and tree footprints are placed directly on this same surface so they stay flush with the terrain mesh across platforms. See [Terrain Mesh Triangulation](../../developer/terrain-mesh-triangulation.md) for details and comparison with previous methods.
+
 ### How to Use
 
 1. **Prepare inputs** (one-time setup):

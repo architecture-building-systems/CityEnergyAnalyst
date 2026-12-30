@@ -362,7 +362,7 @@ def test_geometry_main_streams_rad_and_sensors_without_pickles(tmp_path):
     b2_idx = [i for i, h in enumerate(rad_headers) if "_B2_" in h]
     s1_walls = [i for i, h in enumerate(rad_headers) if h.startswith("reflectance0.2 polygon surrounding_buildings_wall_S1_")]
     s1_roofs = [i for i, h in enumerate(rad_headers) if h.startswith("reflectance0.2 polygon surrounding_buildings_roof_S1_")]
-    assert len(terrain_idx) == 2 * 9 * 9
+    assert 0 < len(terrain_idx) < 2 * 9 * 9  # flat 10x10 raster is simplified by RTIN
     assert any(h.startswith("win_WIN1 polygon win_B1_") for h in rad_headers)
     assert any(h.startswith("wall_WALL1 polygon wall_B1_") for h in rad_headers)
     assert any(h.startswith("roof_ROOF1 polygon roof_B1_") for h in rad_headers)
