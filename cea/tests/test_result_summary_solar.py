@@ -105,6 +105,32 @@ def test_monthly_periods():
     assert result["PV_self_sufficiency[-]"].tolist() == pytest.approx([0.5, 0.5])
 
 
+def test_part_year_hourly_and_daily_rows_carry_their_date():
+    df = _hours([1.0] * 48, [2.0] * 48, start="2022-07-01")
+    hourly = calc_pv_analytics_by_period(df, "hourly")
+    assert hourly["period"].iloc[0] == "H_0000"
+    assert hourly["date"].tolist() == df["date"].tolist()
+
+    daily = calc_pv_analytics_by_period(df, "daily")
+    assert daily["date"].tolist() == [pd.Timestamp("2022-07-01"), pd.Timestamp("2022-07-02")]
+
+    for period in ("monthly", "seasonally", "annually"):
+        assert "date" not in calc_pv_analytics_by_period(df, period).columns
+
+
+def test_dates_follow_rows_when_the_selection_wraps_the_year_end():
+    # The slice puts December before January of the same weather year.
+    df = pd.concat([_hours([1.0] * 24, [2.0] * 24, start="2022-12-31"),
+                    _hours([1.0] * 24, [4.0] * 24, start="2022-01-01")], ignore_index=True)
+    hourly = calc_pv_analytics_by_period(df, "hourly")
+    assert hourly["date"].iloc[0] == pd.Timestamp("2022-12-31")
+    assert hourly["date"].iloc[24] == pd.Timestamp("2022-01-01")
+
+    daily = calc_pv_analytics_by_period(df, "daily").set_index("date")
+    assert daily.loc["2022-12-31", "PV_generation_to_load[-]"] == pytest.approx(0.5)
+    assert daily.loc["2022-01-01", "PV_generation_to_load[-]"] == pytest.approx(0.25)
+
+
 # ── Sources ─────────────────────────────────────────────────────────────────
 
 class _Locator:
@@ -195,6 +221,8 @@ def test_hourly_analytics_written_for_district_only(tmp_path):
     # Buildings get the coarser periods, but no hourly file
     assert not os.path.exists(os.path.join(analytics, "pv_installed_with_pv_analytics_hourly_buildings.csv"))
     buildings_out = pd.read_csv(os.path.join(analytics, "pv_installed_with_pv_analytics_daily_buildings.csv"))
+    assert district_out["date"].tolist() == ["2022-01-01 00:00:00", "2022-01-01 01:00:00"]
+    assert pd.to_datetime(buildings_out["date"]).tolist() == [pd.Timestamp("2022-01-01")] * 2
     b1001 = buildings_out[buildings_out["name"] == "B1001"]
     assert len(b1001) == 1
     assert b1001["PV_self_consumption[-]"].isna().all()
