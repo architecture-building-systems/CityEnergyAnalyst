@@ -41,6 +41,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 import cea.scripts
 import cea.interfaces.dashboard.api.canvas as canvas_module
 import cea.interfaces.dashboard.api.databases as databases_module
+import cea.interfaces.dashboard.api.energy_hub as energy_hub_module
 import cea.interfaces.dashboard.api.inputs as inputs_module
 import cea.interfaces.dashboard.api.kpis as kpis_module
 import cea.interfaces.dashboard.api.map_layers as map_layers_module
@@ -233,6 +234,16 @@ async def get_demo_tool_properties(config: CEAConfig, tool_name: str) -> ToolPro
 app.include_router(
     _filter_routes(kpis_module.router, allowed_methods={"GET"}),
     prefix="/scenarios/{demo_id}/kpis",
+    dependencies=_demo_guard,
+)
+
+
+# ── Energy Hub ─────────────────────────────────────────────────────────────
+# Read-only graph of building supply equipment and published results.
+
+app.include_router(
+    _filter_routes(energy_hub_module.router, allowed_methods={"GET"}),
+    prefix="/scenarios/{demo_id}/energy-hub",
     dependencies=_demo_guard,
 )
 

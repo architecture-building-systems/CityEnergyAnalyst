@@ -25,11 +25,14 @@ import os
 import re
 import pandas as pd
 import numpy as np
-from typing import Dict, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Dict, Optional, Set, Tuple
 
 import cea.config
 import cea.inputlocator
 from cea.scripts import tool_ref
+
+if TYPE_CHECKING:
+    from cea.datamanagement.database.assemblies import Supply
 
 
 # Constants
@@ -94,7 +97,8 @@ def classify_carrier_column(col: str) -> Optional[Tuple[str, bool]]:
 def calculate_building_final_energy(
     building_name: str,
     locator: cea.inputlocator.InputLocator,
-    config: cea.config.Configuration
+    config: cea.config.Configuration,
+    supply_config: Optional[Dict] = None,
 ) -> pd.DataFrame:
     """
     Calculate hourly final energy consumption by carrier for one building.
@@ -112,6 +116,7 @@ def calculate_building_final_energy(
     :param building_name: Name of the building (e.g., 'B1001')
     :param locator: InputLocator instance
     :param config: Configuration instance
+    :param supply_config: Supply configuration already loaded for this building; read when omitted
     :return: DataFrame with columns: date, Qhs_sys_kWh, ..., scale, case, case_description
     """
     # Step 1: Read demand
@@ -134,7 +139,8 @@ def calculate_building_final_energy(
     })
 
     # Step 2: Load supply configuration
-    supply_config = load_supply_configuration(building_name, locator, config)
+    if supply_config is None:
+        supply_config = load_supply_configuration(building_name, locator, config)
 
     # Step 2b: SC-primary sanity checks — must happen before any
     # downstream dispatch since a bad configuration should fail fast
@@ -386,27 +392,35 @@ def load_supply_configuration(
 def load_production_supply_configuration(
     building_name: str,
     locator: cea.inputlocator.InputLocator,
-    config: cea.config.Configuration
+    config: cea.config.Configuration,
+    supply_df: Optional[pd.DataFrame] = None,
+    supply_db: 'Optional[Supply]' = None,
 ) -> Dict:
     """
     Load supply configuration from supply.csv (production mode).
 
+    Callers that load several buildings can pass both tables to read them only once.
+
     :param building_name: Name of the building
     :param locator: InputLocator instance
     :param config: Configuration instance
+    :param supply_df: supply.csv indexed by building name; read when omitted
+    :param supply_db: Supply assemblies database; read when omitted
     :return: Supply configuration dict
     """
     from cea.datamanagement.database.assemblies import Supply
 
     # Read supply.csv
-    supply_df = pd.read_csv(locator.get_building_supply()).set_index('name')
+    if supply_df is None:
+        supply_df = pd.read_csv(locator.get_building_supply()).set_index('name')
     if building_name not in supply_df.index:
         raise ValueError(f"Building {building_name} not found in Building properties/Supply")
 
     building_supply = supply_df.loc[building_name]
 
     # Load supply database
-    supply_db = Supply.from_locator(locator)
+    if supply_db is None:
+        supply_db = Supply.from_locator(locator)
 
     # Get network name from config (if specified)
     network_name = config.final_energy.network_name
