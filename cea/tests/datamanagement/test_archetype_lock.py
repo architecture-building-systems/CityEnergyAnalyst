@@ -236,7 +236,7 @@ def save(locator, tables=None, zone_overrides=None):
                     feature["properties"].update(columns)
 
     form = InputForm(tables=payload, geojsons={"zone": geojson},
-                     crs={"zone": zone_shp.crs.to_proj4()}, schedules={})
+                     crs={"zone": zone_shp.crs.to_wkt()}, schedules={})
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         return asyncio.run(save_all_inputs(scenario, form))
@@ -542,7 +542,7 @@ def test_adding_a_building_while_locked_gives_it_derived_rows(locator):
     tables["zone"]["B_NEW"] = dict(template["properties"])
 
     form = InputForm(tables=tables, geojsons={"zone": geojson},
-                     crs={"zone": zone_shp.crs.to_proj4()}, schedules={})
+                     crs={"zone": zone_shp.crs.to_wkt()}, schedules={})
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         result = asyncio.run(save_all_inputs(locator.scenario, form))

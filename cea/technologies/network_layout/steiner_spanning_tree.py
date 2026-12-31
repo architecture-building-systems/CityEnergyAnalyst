@@ -518,8 +518,10 @@ def calc_steiner_spanning_tree(crs_projected,
     # Validate Steiner tree properties before saving
     _validate_steiner_tree(mst_non_directed, mst_nodes, mst_edges, terminal_nodes_coordinates)
 
-    mst_edges.crs = crs_projected
-    mst_nodes.crs = crs_projected
+    if mst_edges.crs is None:
+        mst_edges = mst_edges.set_crs(crs_projected)
+    if mst_nodes.crs is None:
+        mst_nodes = mst_nodes.set_crs(crs_projected)
     mst_edges['length_m'] = mst_edges['weight']
     mst_edges[['geometry', 'length_m', 'type_mat', 'name', 'pipe_DN']].to_file(path_output_edges_shp,
                                                                                driver='ESRI Shapefile')

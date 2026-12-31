@@ -13100,8 +13100,8 @@ get_nominal_node_mass_flow_csv_file:
 get_optimization_checkpoint:
   created_by:
   - optimization
-  file_path: outputs/data/optimization/master/CheckPoint_1
-  file_type: ''
+  file_path: outputs/data/optimization/master/CheckPoint_1.json
+  file_type: json
   schema:
     columns:
       difference_generational_distances:

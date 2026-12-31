@@ -8,6 +8,8 @@ from shapely.geometry import box
 
 from cea.resources.radiation.geometry_generator import tree_geometry_generator
 
+osr.UseExceptions()
+
 EPSG = 32632
 
 

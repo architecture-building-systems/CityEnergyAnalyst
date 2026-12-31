@@ -62,7 +62,7 @@ async def fetch_buildings(
         if polygon is None:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing polygon")
         try:
-            site_polygon = gpd.read_file(polygon, crs="epsg:4326")
+            site_polygon = gpd.read_file(polygon)
 
             if site_polygon.empty:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Empty polygon")

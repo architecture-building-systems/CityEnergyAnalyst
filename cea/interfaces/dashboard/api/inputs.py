@@ -694,8 +694,6 @@ def get_building_properties(scenario: str):
 
                 table_df = geopandas.read_file(file_path)
                 table_df = pd.DataFrame(table_df.drop(columns='geometry'))
-                if 'geometry' in db_columns:
-                    del db_columns['geometry']
                 if 'reference' in db_columns and 'reference' not in table_df.columns:
                     table_df['reference'] = None
                 available_columns = set(table_df.columns)
@@ -722,6 +720,8 @@ def get_building_properties(scenario: str):
         columns = defaultdict(dict)
         try:
             for column_name, column in db_columns.items():
+                if file_type == 'shp' and column_name == 'geometry':
+                    continue
                 if hide_deprecated_void_deck and column_name == VOID_FLOORS_COLUMN:
                     continue
                 columns[column_name]['type'] = column['type']
@@ -828,7 +828,7 @@ def df_to_json(file_location, root=None):
         # Save coordinate system
         if table_df.empty:
             # Set crs to generic projection if empty
-            crs = table_df.crs.to_proj4()
+            crs = table_df.crs.to_wkt() if table_df.crs is not None else None
         else:
             lat, lon = get_lat_lon_projected_shapefile(table_df)
             crs = get_projected_coordinate_system(lat, lon)

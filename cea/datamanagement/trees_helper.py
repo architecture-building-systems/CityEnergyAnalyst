@@ -9,6 +9,8 @@ import cea.config
 import cea.inputlocator
 from cea.schemas import schemas
 
+osr.UseExceptions()
+
 
 def check_terrain_bounds(tree_geometries, terrain_raster):
     terrian_projection = terrain_raster.GetProjection()
