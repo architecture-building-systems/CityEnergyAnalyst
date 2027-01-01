@@ -111,7 +111,7 @@ def calc_PV(locator, config, type_PVpanel, latitude, longitude, weather_data, da
             sensors_metadata_cat = solar_equations.calc_spacing_custom_angle(sensors_metadata_clean, solar_properties,
                                                                              max_annual_radiation, panel_properties_PV,
                                                                              config.solar.panel_tilt_angle,
-                                                                             max_roof_coverage)
+                                                                             max_roof_coverage, latitude)
 
         # group the sensors with the same tilt, surface azimuth, and total radiation
         sensor_groups = solar_equations.calc_groups(sensors_rad_clean, sensors_metadata_cat)
@@ -195,6 +195,8 @@ def calc_pv_generation(sensor_groups, weather_data, date_local, solar_properties
 
         # read panel properties of each group
         teta_z_deg = prop_observers.loc[group, 'surface_azimuth_deg']
+        if latitude >= 0:  # the panel azimuth in the convention of the sun azimuth Az (Duffie & Beckman: south = 0)
+            teta_z_deg = teta_z_deg - 180
         tot_module_area_m2 = prop_observers.loc[group, 'area_installed_module_m2']
         tilt_angle_deg = prop_observers.loc[group, 'B_deg']  # tilt angle of panels
         tilt_rad = radians(tilt_angle_deg) # degree to radians
@@ -403,16 +405,17 @@ def calc_absorbed_radiation_PV(I_sol, I_direct, I_diffuse, tilt, Sz, teta, tetae
     teta_r = np.arcsin(np.sin(teta) / n)  # refraction angle in radians
     
     # Calculate beam radiation component
-    kteta_B = np.zeros_like(teta)
-    mask_below_90 = teta < radians(90)
+    # At normal incidence Ta_B / Ta_n tends to 1; the oblique formula is 0/0.
+    kteta_B = np.where(teta == 0, 1.0, 0.0)
+    mask_oblique = (teta > 0) & (teta < radians(90))
     
-    if np.any(mask_below_90):
-        part1 = teta_r + teta
-        part2 = teta_r - teta
-        Ta_B = np.exp((-K * L) / np.cos(teta_r)) * (
+    if np.any(mask_oblique):
+        part1 = teta_r[mask_oblique] + teta[mask_oblique]
+        part2 = teta_r[mask_oblique] - teta[mask_oblique]
+        Ta_B = np.exp((-K * L) / np.cos(teta_r[mask_oblique])) * (
                 1 - 0.5 * ((np.sin(part2) ** 2) / (np.sin(part1) ** 2) + 
                            (np.tan(part2) ** 2) / (np.tan(part1) ** 2)))
-        kteta_B = np.where(mask_below_90, Ta_B / Ta_n, 0)
+        kteta_B[mask_oblique] = Ta_B / Ta_n
 
     # incidence angle modifier for diffuse radiation
     teta_r_d = np.arcsin(np.sin(tetaed) / n)  # refraction angle for diffuse radiation
