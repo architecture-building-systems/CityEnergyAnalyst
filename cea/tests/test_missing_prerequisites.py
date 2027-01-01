@@ -169,6 +169,11 @@ def test_check_reports_inputs_that_no_script_creates(client, locator):
     }
 
 
+def test_streets_helper_needs_the_zone(config, locator):
+    Path(locator.get_zone_geometry()).unlink()
+    assert _resolve("streets-helper", config) == ([], {"get_zone_geometry": locator.get_zone_geometry()})
+
+
 def test_suggested_scripts_can_be_opened_in_the_dashboard():
     scripts = [script for script in cea.scripts.list_scripts([]) if "dashboard" in script.interfaces]
     creators = {creator for script in scripts for method_name, *_ in script.input_files
