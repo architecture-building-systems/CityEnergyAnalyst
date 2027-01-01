@@ -64,7 +64,7 @@ CEA runs both as a local single-user CLI/desktop tool and as a deployed multi-us
 Several existing modules in core `cea/` predate this boundary and remain until refactored:
 
 - Direct core-to-dashboard imports in `cea/worker.py` and `cea/utilities/rename_building.py`.
-- Nested sub-scenario/variant registries and dual-override modes in core `cea/` (`outputs/data/analysis/{what-if-name}/`, `overwrite-supply-settings`, and `WhatIfName*Parameter` in `cea/analysis/final_energy/` and downstream LCA/cost/heat modules; named layouts under `thermal-network/{network-name}/`; nested pathway state trees under `district-pathways/{pathway-name}/{year}/`).
+- Nested sub-scenario/variant registries and dual-override modes in core `cea/` (`outputs/data/analysis/{what-if-name}/`, `overwrite-supply-settings`, and `WhatIfName*Parameter` in `cea/analysis/final_energy/` and downstream LCA/cost/heat modules; named layouts under `thermal-network/{network-name}/`; nested pathway state trees under `outputs/pathways/{pathway_name}/state_{year}/`).
 - Dashboard-only job wrappers (`cea/datamanagement/district_pathways/pathway_*_job.py`) and `[pathway-state-*]` config sections.
 - Client-driven features and UI layers in core directories (UI metadata, annotations, display units, and caching inside `cea/kpi/`; `cea/datamanagement/archetype_lock.py`; legacy dashboard CRUD in `cea/plots/__init__.py`).
 - Workspace/UI sidecar paths in `cea/inputlocator.py` (`get_canvas_*`, `get_kpi_*`, `get_archetype_lock_file`).
