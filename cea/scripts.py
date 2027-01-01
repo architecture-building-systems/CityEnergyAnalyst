@@ -204,16 +204,19 @@ def upstream_tool_labels(locator_methods, plugins=None) -> List[str]:
     return labels
 
 
-def missing_prerequisites(script: CeaScript, config: "Configuration") -> Tuple[List[CeaScript], Dict[str, str]]:
+def missing_prerequisites(script: CeaScript, config: "Configuration"
+                          ) -> Tuple[List[Tuple[CeaScript, List[str]]], Dict[str, str]]:
     """
     Resolve everything that is missing before ``script`` can run, following ``created_by`` in schemas.yml
     through the inputs of each script that has to run first. Scripts whose outputs exist are not included.
 
-    :return: the scripts to run first, in running order, and the missing files that no script creates
-             (e.g. the street network), as a dict of locator method name to path.
+    :return: the scripts to run first, in running order, each with the paths of the missing files it creates,
+             and the missing files that no script creates (e.g. the zone geometry), as a dict of locator method
+             name to path.
     """
     schema_data = schemas(config.plugins)
     prerequisites: List[CeaScript] = []
+    missing_files: Dict[str, List[str]] = {}
     missing_inputs: Dict[str, str] = {}
     visited = {script.name}
 
@@ -225,6 +228,9 @@ def missing_prerequisites(script: CeaScript, config: "Configuration") -> Tuple[L
                 continue
             for creator_name in creators:
                 creator = by_name(creator_name, plugins=config.plugins)
+                paths = missing_files.setdefault(creator.name, [])
+                if path not in paths:
+                    paths.append(path)
                 if creator.name in visited:
                     continue
                 visited.add(creator.name)
@@ -232,7 +238,7 @@ def missing_prerequisites(script: CeaScript, config: "Configuration") -> Tuple[L
                 prerequisites.append(creator)
 
     visit(script)
-    return prerequisites, missing_inputs
+    return [(prerequisite, missing_files[prerequisite.name]) for prerequisite in prerequisites], missing_inputs
 
 
 def by_name(script_name, plugins=None):

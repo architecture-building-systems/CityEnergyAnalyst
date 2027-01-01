@@ -12,6 +12,7 @@ from cea.inputlocator import InputLocator
 from cea.interfaces.dashboard.api.tools import router as tools_router
 from cea.interfaces.dashboard.dependencies import CEALocalConfig, get_cea_config, require_authenticated
 from cea.interfaces.dashboard.settings import Settings, get_settings
+from cea.schemas import schemas
 from cea.tests.fixtures.reference_case import materialize_reference_case
 
 
@@ -58,7 +59,7 @@ def client(config, monkeypatch):
 
 def _resolve(name, config):
     prerequisites, missing_inputs = cea.scripts.missing_prerequisites(cea.scripts.by_name(name), config)
-    return [script.name for script in prerequisites], missing_inputs
+    return [script.name for script, _ in prerequisites], missing_inputs
 
 
 def _finish_demand(locator):
@@ -85,16 +86,18 @@ def test_leaves_out_finished_scripts(config, locator):
     assert _resolve("final-energy", config) == ([], {})
 
 
-def test_reports_inputs_that_no_script_creates(config, locator):
+def test_helpers_come_before_the_scripts_that_need_their_files(config, locator):
     Path(locator.get_street_network()).unlink()
     Path(locator.get_terrain()).unlink()
+    Path(locator.get_surroundings_geometry()).unlink()
     prerequisites, missing_inputs = _resolve("network-layout", config)
-    assert prerequisites == ["radiation", "occupancy", "demand"]
-    # terrain is only needed by radiation, further up the chain
-    assert missing_inputs == {
-        "get_street_network": locator.get_street_network(),
-        "get_terrain": locator.get_terrain(),
-    }
+    assert sorted(prerequisites) == ["demand", "occupancy", "radiation", "streets-helper", "surroundings-helper",
+                                     "terrain-helper"]
+    assert missing_inputs == {}
+    # the streets and terrain helpers need the surroundings, and radiation needs the terrain
+    order = prerequisites.index
+    assert order("surroundings-helper") < order("streets-helper")
+    assert order("surroundings-helper") < order("terrain-helper") < order("radiation") < order("demand")
 
 
 def test_missing_zone_is_reported_instead_of_crashing(config, locator):
@@ -144,15 +147,40 @@ def test_check_returns_ordered_suggestions(client):
     assert "missing_inputs" not in detail
 
 
-def test_check_reports_missing_inputs_without_suggestions(client, locator):
-    _finish_demand(locator)
+def test_check_names_the_files_users_can_provide_instead_of_running_a_helper(client, locator):
     Path(locator.get_street_network()).unlink()
     response = client.post("/tools/network-layout/check", json={})
     assert response.status_code == 400
+    detail = response.json()["detail"]
+    assert "missing_inputs" not in detail
+    suggestions = {s["name"]: s for s in detail["script_suggestions"]}
+    assert suggestions["streets-helper"]["missing_files"] == ["inputs/networks/streets.shp"]
+    # simulation results are not for users to provide
+    assert "missing_files" not in suggestions["demand"]
+
+
+def test_check_reports_inputs_that_no_script_creates(client, locator):
+    Path(locator.get_zone_geometry()).unlink()
+    response = client.post("/tools/surroundings-helper/check", json={})
+    assert response.status_code == 400
     assert response.json()["detail"] == {
         "message": "Missing input files",
-        "missing_inputs": [{"name": "get_street_network", "path": "inputs/networks/streets.shp"}],
+        "missing_inputs": [{"name": "get_zone_geometry", "path": "inputs/building-geometry/zone.shp"}],
     }
+
+
+def test_streets_helper_needs_the_zone(config, locator):
+    Path(locator.get_zone_geometry()).unlink()
+    assert _resolve("streets-helper", config) == ([], {"get_zone_geometry": locator.get_zone_geometry()})
+
+
+def test_suggested_scripts_can_be_opened_in_the_dashboard():
+    scripts = [script for script in cea.scripts.list_scripts([]) if "dashboard" in script.interfaces]
+    creators = {creator for script in scripts for method_name, *_ in script.input_files
+                for creator in schemas([]).get(method_name, {}).get("created_by", [])}
+    assert "streets_helper" in creators
+    for creator in creators:
+        assert "dashboard" in cea.scripts.by_name(creator).interfaces, creator
 
 
 def test_check_suggests_layout_when_there_is_none_to_select(client, locator):
