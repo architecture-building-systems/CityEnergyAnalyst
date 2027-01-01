@@ -22,10 +22,13 @@ MAX_NODE_FLOW = 22.0   # kg/s
 HP_MAX_SIZE = 20.0E6  # max thermal design size [Wth]
 HP_MIN_SIZE = 1.0E6  # min thermal design size [Wth]
 HP_ETA_EX = 0.6  # exergetic efficiency of WSHP [L. Girardin et al., 2010]_
+HP_ETA_EX_COOL = 0.3  # https://www.sciencedirect.com/science/article/pii/S1164023502000833
 HP_DELTA_T_COND = 2.0  # pinch for condenser [K]
 HP_DELTA_T_EVAP = 2.0  # pinch for evaporator [K]
 HP_MAX_T_COND = 140 + KELVIN_CONVERSION  # max temperature at condenser [K]
 HP_AUXRATIO = 0.83  # Wdot_comp / Wdot_total (circulating pumps)
+HP_COP_MAX = 8.5  # maximum achieved by 3for2 21.05.18
+HP_COP_MIN = 2.7  # COP of typical air-to-air unit
 # Substation data
 ROUGHNESS = 0.02 / 1000  # roughness coefficient for heating network pipe in m (for a steel pipe, from Li &
 NETWORK_DEPTH = 1  # m

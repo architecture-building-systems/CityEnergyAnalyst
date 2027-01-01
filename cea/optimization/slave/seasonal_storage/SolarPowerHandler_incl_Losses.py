@@ -7,7 +7,8 @@ They are called by either the operation or optimization of storage.
 import numpy as np
 
 from cea.constants import HEAT_CAPACITY_OF_WATER_JPERKGK, WH_TO_J, DENSITY_OF_WATER_AT_60_DEGREES_KGPERM3
-from cea.optimization.constants import STORAGE_MAX_UPTAKE_LIMIT_FLAG, HP_ETA_EX
+from cea.optimization.constants import STORAGE_MAX_UPTAKE_LIMIT_FLAG
+from cea.technologies.constants import HP_ETA_EX
 
 
 def StorageGateway(Q_PVT_gen_W, Q_SC_ET_gen_W, Q_SC_FP_gen_W, Q_server_gen_W, Q_network_demand_W, P_HP_max_W):
