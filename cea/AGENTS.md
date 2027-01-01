@@ -19,12 +19,12 @@ Work is organised around scenarios (folders with `inputs/` and `outputs/`):
 - **Config in workers**: never mutate a shared `config` instance in worker functions; pass kwargs or build a new instance.
 - **Multiprocessing**: check `config.multiprocessing` before creating a `Pool`.
 
-## Physics vs Scenario Orchestration
+## Physics vs Workflow Composition
 
-Keep physical/engineering models cleanly separated from scenario orchestration so domain engineers can audit calculations without wading through plumbing:
+Keep physical/engineering models cleanly separated from single-scenario workflow composition so domain engineers can audit calculations without wading through plumbing:
 
 - **Pure physics modules/functions**: place equations, empirical correlations, and standards-based calculations in pure functions or dedicated modules (e.g. `cea/technologies/thermal_network/physics/`, `equations.py`) that take explicit physical quantities (numbers/arrays with units in names and docstrings) and contain **no** `Configuration`, `InputLocator`, CSV/disk I/O, or workflow state.
-- **Scenario orchestration**: keep config/what-if dispatch, database lookups, validation, and file I/O in separate entry/service modules (`main.py`, `calculation.py`) that compose the physics functions.
+- **Workflow composition**: keep single-scenario config reading, database lookups, validation, and file I/O in separate entry/service modules (`main.py`, `calculation.py`) that compose the physics functions. Do not add multi-scenario/sub-scenario/variant orchestration (`what-if`, named layouts/pathways, `overwrite-*` dual modes) to core modules — see `docs/developer/core-vs-dashboard-architecture.md`.
 - **Auditable docstrings & references**: every physics function must follow `docs/developer/documenting-physics/docstring-specification.md` — include Unicode formulas, valid ranges, `[units]` on all parameters and returns, and verified `[Tag] Author (Year)` / standard citations. Never guess or fabricate a standard reference.
 - **Do not inline to avoid "small helpers"**: a short, named, cited physics equation is worth extracting even if its body is only a few lines.
 

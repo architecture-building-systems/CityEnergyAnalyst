@@ -5,6 +5,7 @@ Thanks for taking the time to contribute! This guide covers what you need to kno
 ## Before you start
 
 - **Open an issue first** (or comment on an existing one) for anything beyond a small fix, so we can coordinate and avoid duplicate work: https://github.com/architecture-building-systems/CityEnergyAnalyst/issues/new/choose
+- **Check the architecture boundary** before adding new scripts, config parameters, or `InputLocator` paths — see [core vs. dashboard architecture](docs/developer/core-vs-dashboard-architecture.md) (core CEA stays headless and single-world; UI workflows and multi-variant orchestration belong in the dashboard/API layer).
 - Set up your development environment with [Pixi](https://pixi.sh):
   ```bash
   pixi install
