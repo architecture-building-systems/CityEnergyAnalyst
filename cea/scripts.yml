@@ -263,6 +263,7 @@ Thermal Network Design:
                  'thermal-network-simplified']
     input-files:
       - [get_demand_results_file, building_name]
+      - [get_network_layout_shapefile, 'thermal-network:network-name']
       - [get_db4_components_conversion_folder]
       - [get_database_components_distribution_thermal_grid]
       - [get_weather_file]
@@ -279,6 +280,7 @@ Thermal Network Design:
                  'thermal-network-simplified']
     input-files:
       - [get_demand_results_file, building_name]
+      - [get_network_layout_shapefile, 'thermal-network:network-name']
       - [get_db4_components_conversion_folder]
       - [get_database_components_distribution_thermal_grid]
       - [get_weather_file]
@@ -294,6 +296,7 @@ Thermal Network Design:
                  'thermal-network-detailed']
     input-files:
       - [get_demand_results_file, building_name]
+      - [get_network_layout_shapefile, 'thermal-network:network-name']
       - [get_db4_components_conversion_folder]
       - [get_database_components_distribution_thermal_grid]
       - [get_weather_file]

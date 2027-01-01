@@ -12,7 +12,6 @@ from pydantic import BaseModel
 import cea.config
 import cea.inputlocator
 import cea.scripts
-from cea.schemas import schemas
 from .utils import deconstruct_parameters, normalize_choice_value
 from cea.interfaces.dashboard.utils import secure_path, OutsideProjectRootError, secure_join_under_root
 from cea.interfaces.dashboard.dependencies import CEAConfig
@@ -311,39 +310,46 @@ async def get_parameter_metadata(config: CEAConfig, tool_name: str, payload: Dic
 
 @router.post('/{tool_name}/check')
 async def check_tool_inputs(config: CEAConfig, tool_name: str, payload: Dict[str, Any], scenario: CEAScenario):
+    """
+    Check that a tool can run with the given parameters.
+
+    Returns 400 "Missing input files" with either or both of:
+    - script_suggestions: every script to run first, in running order
+    - missing_inputs: files that no script creates, with paths relative to the scenario
+    """
     config.scenario = scenario
+    # TODO: Add plugin support
+    script = cea.scripts.by_name(tool_name, plugins=config.plugins)
+    input_file_args = {arg for _, *args in script.input_files for arg in args}
+
+    def nothing_to_choose_from(parameter):
+        """Choices come from files that do not exist yet, e.g. network layouts. Report the missing files
+        instead of rejecting the selection."""
+        return (f'{parameter.section.name}:{parameter.name}' in input_file_args
+                and isinstance(parameter, cea.config.MultiChoiceParameter)
+                and not parameter._choices)
+
     candidates = [
         (parameter, payload[parameter.name])
         for parameter in parameters_for_script(tool_name, config)
-        if parameter.name in payload and parameter.name != 'scenario'
+        if parameter.name in payload and parameter.name != 'scenario' and not nothing_to_choose_from(parameter)
     ]
     try:
         validate_and_apply_parameters(candidates)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={'message': 'Validation failed', 'field_errors': e.args[0]})
 
-    # TODO: Add plugin support
-    script = cea.scripts.by_name(tool_name, plugins=config.plugins)
-    schema_data = schemas(config.plugins)
-
-    script_suggestions = set()
-
-    for method_name, _ in script.missing_input_files(config):
-        _script_suggestions = schema_data[method_name]['created_by'] if 'created_by' in schema_data[
-            method_name] else None
-
-        if _script_suggestions is not None:
-            script_suggestions.update(_script_suggestions)
-
-    if script_suggestions:
-        scripts = []
-        for script_suggestion in script_suggestions:
-            _script = cea.scripts.by_name(script_suggestion, plugins=config.plugins)
-            scripts.append({"label": _script.label, "name": _script.name})
-
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                            detail={"message": "Missing input files",
-                                    "script_suggestions": list(scripts)})
+    prerequisites, missing_inputs = cea.scripts.missing_prerequisites(script, config)
+    if prerequisites or missing_inputs:
+        detail: Dict[str, Any] = {"message": "Missing input files"}
+        if prerequisites:
+            detail["script_suggestions"] = [{"label": s.label, "name": s.name} for s in prerequisites]
+        if missing_inputs:
+            detail["missing_inputs"] = [
+                {"name": name, "path": os.path.relpath(path, config.scenario).replace(os.sep, '/')}
+                for name, path in missing_inputs.items()
+            ]
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
 
     # Collision warnings from the check-inputs path (Run button confirmation)
     warnings = []
