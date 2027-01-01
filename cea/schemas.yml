@@ -16712,7 +16712,8 @@ get_site_polygon:
   used_by:
   - zone_helper
 get_street_network:
-  created_by: []
+  created_by:
+  - streets_helper
   file_path: inputs/networks/streets.shp
   file_type: shp
   schema:
@@ -16729,7 +16730,8 @@ get_street_network:
   - network_layout
   - optimization
 get_surroundings_geometry:
-  created_by: []
+  created_by:
+  - surroundings_helper
   file_path: inputs/building-geometry/surroundings.shp
   file_type: shp
   schema:
@@ -16794,7 +16796,8 @@ get_tree_geometry:
   used_by:
   - radiation
 get_terrain:
-  created_by: []
+  created_by:
+  - terrain_helper
   file_path: inputs/topography/terrain.tif
   file_type: tif
   schema:

@@ -314,8 +314,11 @@ async def check_tool_inputs(config: CEAConfig, tool_name: str, payload: Dict[str
     Check that a tool can run with the given parameters.
 
     Returns 400 "Missing input files" with either or both of:
-    - script_suggestions: every script to run first, in running order
-    - missing_inputs: files that no script creates, with paths relative to the scenario
+    - script_suggestions: every script to run first, in running order. Data Management scripts include
+      `missing_files`, the files that the user can provide instead of running the script
+    - missing_inputs: files that no script creates
+
+    Paths are relative to the scenario.
     """
     config.scenario = scenario
     # TODO: Add plugin support
@@ -328,6 +331,9 @@ async def check_tool_inputs(config: CEAConfig, tool_name: str, payload: Dict[str
         return (f'{parameter.section.name}:{parameter.name}' in input_file_args
                 and isinstance(parameter, cea.config.MultiChoiceParameter)
                 and not parameter._choices)
+
+    def relative_to_scenario(path):
+        return os.path.relpath(path, config.scenario).replace(os.sep, '/')
 
     candidates = [
         (parameter, payload[parameter.name])
@@ -343,11 +349,16 @@ async def check_tool_inputs(config: CEAConfig, tool_name: str, payload: Dict[str
     if prerequisites or missing_inputs:
         detail: Dict[str, Any] = {"message": "Missing input files"}
         if prerequisites:
-            detail["script_suggestions"] = [{"label": s.label, "name": s.name} for s in prerequisites]
+            detail["script_suggestions"] = []
+            for prerequisite, paths in prerequisites:
+                suggestion: Dict[str, Any] = {"label": prerequisite.label, "name": prerequisite.name}
+                # users can provide these files themselves, unlike the results of a simulation
+                if prerequisite.category == 'Data Management':
+                    suggestion["missing_files"] = [relative_to_scenario(path) for path in paths]
+                detail["script_suggestions"].append(suggestion)
         if missing_inputs:
             detail["missing_inputs"] = [
-                {"name": name, "path": os.path.relpath(path, config.scenario).replace(os.sep, '/')}
-                for name, path in missing_inputs.items()
+                {"name": name, "path": relative_to_scenario(path)} for name, path in missing_inputs.items()
             ]
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
 
