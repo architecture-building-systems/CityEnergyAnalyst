@@ -11,6 +11,15 @@ This document records the architectural boundary between **core CEA** (the headl
 3. **Pure physics remains isolated inside core CEA.**
    Auditable equations and empirical correlations live in pure functions/modules taking explicit physical quantities with units and no `Configuration`, `InputLocator`, or disk I/O (see `docs/developer/documenting-physics/docstring-specification.md`).
 
+## Why This Separation Matters
+
+Putting UI shortcuts, variant registries, or workflow state directly into core modules often feels faster for a single feature, but it compounds maintenance cost across the whole codebase:
+
+- **Prevents viral coupling across downstream modules.** When one core script introduces a nested sub-scenario tree (such as `{what-if-name}`) or a dual input mode (`overwrite-*` + `configuration.yml`), every downstream tool (`emissions`, `system-costs`, `anthropogenic-heat`, plots, `InputLocator`, `cea/config.py`) has to learn that convention and maintain parallel code paths.
+- **Keeps physical models auditable and easy to test.** Most CEA contributors are domain researchers verifying equations and single-scenario energy balances. Keeping physics and single-world pipelines free of UI assumptions, folder-wiping logic, and multi-run dispatch makes simulations deterministic, reviewable, and straightforward to unit-test.
+- **Decouples fast-changing UX from stable simulation contracts.** Interactive forms, comparison views, and confirmation flows evolve much faster than building-energy physics. Isolating them in the dashboard/API (or sibling orchestration) layer lets UI workflows change without breaking CLI scripts, Python callers, or scenario data schemas.
+- **Enables multi-user deployment, object storage, and clean packaging.** One-way dependencies (`dashboard / orchestrator → core CEA → pure physics`) prevent local-disk assumptions (mutable directory scans, cascading `rmtree` deletes) from leaking into simulation code, allow deployed orchestrators to share heavy upstream artifacts (`radiation/`, `demand/`) across variants by reference, and let headless users install core CEA without web-server dependencies.
+
 ## Three-Layer Model
 
 | Layer | Location | Owns | Must Not Own |
