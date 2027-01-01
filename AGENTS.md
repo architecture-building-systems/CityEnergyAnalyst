@@ -72,8 +72,17 @@ City Energy Analyst (CEA) - Urban building energy simulation platform for low-ca
     `InputLocator`, `archetype_lock.py`, UI metadata/caching in `cea/kpi/`, or dashboard-only
     `pathway_*_job.py` wrappers in `cea/scripts.yml`) are legacy—do not copy those patterns for
     new features.
+  - **One scenario = one physical world (`inputs/` → `outputs/`)**: keep core `cea/` free of
+    nested sub-scenarios/variants (`what-if`, named variants/pathways), dual override modes
+    (`overwrite-*`), config parameters that scan `outputs/` for named variants, and cross-module `rmtree` invalidation.
+    Existing `what-if`, `network-name`, and `pathway` sub-folders are legacy—do not replicate them.
+  - **Flag boundary crossings before coding**: if a request would place multi-run orchestration,
+    variant management, or UI workflow state inside core `cea/`, pause before implementing: give a
+    brief (1–2 sentence) explanation of why core stays single-world and headless, suggest where
+    that piece belongs instead, and link `docs/developer/core-vs-dashboard-architecture.md` so the
+    contributor can read the full rationale before deciding how to proceed.
   - See `docs/developer/core-vs-dashboard-architecture.md` for full layer criteria and tradeoffs.
-- **Separate auditable physics from scenario orchestration**: most CEA users and contributors are domain engineers auditing physical models, while software engineers own workflow composition and scenario orchestration. Isolate physics/engineering calculations (thermodynamics, heat transfer, hydraulics, fluid properties, solar/building physics, equations) into pure functions/modules that take explicit physical quantities (scalars/arrays with units) and have no `Configuration`, `InputLocator`, or disk I/O. Document formulas, units, valid ranges, and verified references per `docs/developer/documenting-physics/docstring-specification.md` (reference pattern: `cea/technologies/thermal_network/physics/`).
+- **Separate auditable physics from workflow composition**: most CEA users and contributors are domain engineers auditing physical models, while software engineers own single-scenario workflow composition and data plumbing. Isolate physics/engineering calculations (thermodynamics, heat transfer, hydraulics, fluid properties, solar/building physics, equations) into pure functions/modules that take explicit physical quantities (scalars/arrays with units) and have no `Configuration`, `InputLocator`, or disk I/O. Document formulas, units, valid ranges, and verified references per `docs/developer/documenting-physics/docstring-specification.md` (reference pattern: `cea/technologies/thermal_network/physics/`).
 
 ## Commits & Pull Requests
 

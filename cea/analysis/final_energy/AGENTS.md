@@ -2,6 +2,8 @@
 
 Upstream producer for `costs/`, `heat/`, and `lca/` (shared what-if I/O contract).
 
+> **Legacy pattern — do not imitate**: the `{whatif_name}` sub-scenario folder, `overwrite-supply-settings` dual mode, `WhatIfName*Parameter` discovery, and `shutil.rmtree` cleanup in `main.py` are legacy exceptions in core CEA; do not replicate this pattern in new modules (see `docs/developer/core-vs-dashboard-architecture.md`).
+
 ## Entry Points & Layout
 
 - `main.py::main(config)` — validates inputs, wipes `outputs/data/analysis/{whatif_name}/` before running (and cleans up on failure), writes shared `configuration.yml` via `InputLocator.write_analysis_configuration` (`configuration.json` is legacy read-only fallback via `read_analysis_configuration`), and runs buildings + plants.
