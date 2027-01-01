@@ -5,7 +5,8 @@ Provides the list of scripts known to the CEA - to be used by interfaces built o
 
 import os
 from functools import lru_cache
-from typing import List, TYPE_CHECKING
+from itertools import product
+from typing import Dict, List, Tuple, TYPE_CHECKING
 
 import yaml
 import cea
@@ -93,9 +94,7 @@ class CeaScript(object):
         print("---------------------------")
         print("ERROR: Missing input files:")
         for method_name, path in self.missing_input_files(config):
-            script_suggestions = (schema_data[method_name]['created_by']
-                                  if 'created_by' in schema_data[method_name]
-                                  else None)
+            script_suggestions = (schema_data.get(method_name) or {}).get('created_by')
             print(f'- {path}')
             if script_suggestions:
                 print(f'  (HINT: try running {", ".join(script_suggestions)})')
@@ -106,6 +105,13 @@ class CeaScript(object):
         input for this script that is not present yet as well as the applied path searched for.
         :return: Sequence[str]
         """
+        def exists(path):
+            path = os.path.abspath(os.path.normpath(os.path.expanduser(path)))
+            root, extension = os.path.splitext(path)
+            # TODO: Remove the JSON fallback (and use os.path.exists directly) once InputLocator.read_analysis_configuration
+            #  and read_network_connectivity no longer read legacy .json files from existing scenarios.
+            return os.path.exists(path) or (extension == '.yml' and os.path.exists(f'{root}.json'))
+
         # get a locator without triggering the restricted to
         restricted_to = config.restricted_to
         config.restricted_to = None
@@ -116,31 +122,41 @@ class CeaScript(object):
             method_name, args = locator_spec[0], locator_spec[1:]
             method = getattr(locator, method_name)
 
-            lookup_args = self._lookup_args(config, locator, args)
-
-            # TODO: Implement a more robust way to handle list arguments, e.g. expanded into multiple calls to the method.
-            if any(isinstance(arg, list) for arg in lookup_args):
-                continue
-
-            path = method(*lookup_args)
-            if not os.path.exists(os.path.abspath(os.path.normpath(os.path.expanduser(path)))):
-                yield [method_name, path]
+            for lookup_args in self._lookup_args(config, locator, args):
+                path = method(*lookup_args)
+                if not exists(path):
+                    yield [method_name, path]
 
     def _lookup_args(self, config: "Configuration", locator, args):
-        """returns a list of arguments to a locator method"""
-        result = []
+        """
+        Return one tuple of locator arguments per file to check. A multi-choice parameter gives one per
+        selected value.
+
+        When there is nothing to look up yet (no zone buildings, or a multi-choice parameter with nothing to
+        choose from), a ``{placeholder}`` stands in, so that the file is reported as missing. When there are
+        choices but none is selected, there is no file to check: validating the selection is up to the script.
+        """
+        candidates = []
         for arg in args:
             if arg == 'building_name':
-                result.append(locator.get_zone_building_names()[0])
-            else:
-                # expect an fqname for the config object
-                if ':' not in arg:
-                    raise ValueError(f"Invalid argument '{arg}' in input file specification for script '{self.name}'. "
-                                     f"Expected a fully qualified parameter name like 'section:parameter'.")
+                building_names = locator.get_zone_building_names()
+                candidates.append([building_names[0] if len(building_names) else '{building}'])
+                continue
 
-                value = config.get(arg)
-                result.append(value)
-        return result
+            # expect an fqname for the config object
+            if ':' not in arg:
+                raise ValueError(f"Invalid argument '{arg}' in input file specification for script '{self.name}'. "
+                                 f"Expected a fully qualified parameter name like 'section:parameter'.")
+
+            parameter = config.get_parameter(arg)
+            value = parameter.get()
+            if not isinstance(value, list):
+                candidates.append([value])
+            elif value or getattr(parameter, '_choices', None):
+                candidates.append(value)
+            else:
+                candidates.append([f'{{{parameter.name}}}'])
+        return product(*candidates)
 
 
 @lru_cache(maxsize=1)
@@ -186,6 +202,37 @@ def upstream_tool_labels(locator_methods, plugins=None) -> List[str]:
             if label not in labels:
                 labels.append(label)
     return labels
+
+
+def missing_prerequisites(script: CeaScript, config: "Configuration") -> Tuple[List[CeaScript], Dict[str, str]]:
+    """
+    Resolve everything that is missing before ``script`` can run, following ``created_by`` in schemas.yml
+    through the inputs of each script that has to run first. Scripts whose outputs exist are not included.
+
+    :return: the scripts to run first, in running order, and the missing files that no script creates
+             (e.g. the street network), as a dict of locator method name to path.
+    """
+    schema_data = schemas(config.plugins)
+    prerequisites: List[CeaScript] = []
+    missing_inputs: Dict[str, str] = {}
+    visited = {script.name}
+
+    def visit(current: CeaScript):
+        for method_name, path in current.missing_input_files(config):
+            creators = (schema_data.get(method_name) or {}).get('created_by')
+            if not creators:
+                missing_inputs.setdefault(method_name, path)
+                continue
+            for creator_name in creators:
+                creator = by_name(creator_name, plugins=config.plugins)
+                if creator.name in visited:
+                    continue
+                visited.add(creator.name)
+                visit(creator)
+                prerequisites.append(creator)
+
+    visit(script)
+    return prerequisites, missing_inputs
 
 
 def by_name(script_name, plugins=None):

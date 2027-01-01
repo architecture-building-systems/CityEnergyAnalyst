@@ -12907,6 +12907,34 @@ get_network_layout_nodes_shapefile:
         unit: NA
   used_by:
   - thermal_network
+get_network_layout_shapefile:
+  created_by:
+  - network_layout
+  file_path: outputs/data/thermal-network/{network_name}/layout.shp
+  file_type: shp
+  schema:
+    columns:
+      name:
+        description: Unique network pipe ID.
+        type: string
+        unit: NA
+      pipe_DN:
+        description: Classifies nominal pipe diameters (DN) into typical bins.
+        type: string
+        unit: NA
+      type_mat:
+        description: Material type
+        type: string
+        unit: NA
+      geometry:
+        description: Geometry
+        type: LineString
+        unit: NA
+  used_by:
+  - optimization_new
+  - thermal_network
+  - thermal_network_detailed
+  - thermal_network_multiple_phase
 get_network_linear_pressure_drop_edges:
   created_by:
   - thermal_network

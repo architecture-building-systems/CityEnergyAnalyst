@@ -117,7 +117,7 @@ Thermal Network Design:
 | `interfaces` | Where to expose the script. Use `[cli]` for developer-only scripts, `[cli, dashboard]` for user-facing features. |
 | `module` | Fully qualified module path. Must define a `main(config)` function. |
 | `parameters` | List of parameters consumed. Use `section:parameter` for a single value, `section` to pull every parameter in that section. |
-| `input-files` | Optional. List of `[locator_method, *args]` entries the script reads. Used for dependency graphs and pre-run validation. |
+| `input-files` | Optional. List of `[locator_method, *args]` entries the script reads. Used for dependency graphs and pre-run validation. Arguments are `building_name` (checks the first building) or a `section:parameter` (a multi-choice parameter checks every selected value). |
 
 Programmatic access: `cea.api` exposes every script as a function with dashes replaced by underscores, e.g. `from cea.api import my_feature`.
 
