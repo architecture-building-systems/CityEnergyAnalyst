@@ -124,6 +124,18 @@ def test_every_selected_layout_is_checked(config, locator):
     assert list(script.missing_input_files(config)) == []
 
 
+@pytest.mark.parametrize("name", ["system-costs", "anthropogenic-heat"])
+def test_legacy_json_configuration_is_accepted(name, config, locator):
+    _touch(locator.get_final_energy_buildings_file("old"))
+    config.sections["what-ifs"].parameters["what-if-name"].set(["old"])
+    script = cea.scripts.by_name(name)
+    yaml_path = locator.get_analysis_configuration_file("old")
+    assert list(script.missing_input_files(config)) == [["get_analysis_configuration_file", yaml_path]]
+
+    _touch(Path(yaml_path).with_suffix(".json"))
+    assert list(script.missing_input_files(config)) == []
+
+
 def test_check_returns_ordered_suggestions(client):
     response = client.post("/tools/demand/check", json={})
     assert response.status_code == 400

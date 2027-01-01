@@ -105,6 +105,13 @@ class CeaScript(object):
         input for this script that is not present yet as well as the applied path searched for.
         :return: Sequence[str]
         """
+        def exists(path):
+            path = os.path.abspath(os.path.normpath(os.path.expanduser(path)))
+            root, extension = os.path.splitext(path)
+            # TODO: Remove the JSON fallback (and use os.path.exists directly) once InputLocator.read_analysis_configuration
+            #  and read_network_connectivity no longer read legacy .json files from existing scenarios.
+            return os.path.exists(path) or (extension == '.yml' and os.path.exists(f'{root}.json'))
+
         # get a locator without triggering the restricted to
         restricted_to = config.restricted_to
         config.restricted_to = None
@@ -117,7 +124,7 @@ class CeaScript(object):
 
             for lookup_args in self._lookup_args(config, locator, args):
                 path = method(*lookup_args)
-                if not os.path.exists(os.path.abspath(os.path.normpath(os.path.expanduser(path)))):
+                if not exists(path):
                     yield [method_name, path]
 
     def _lookup_args(self, config: "Configuration", locator, args):
