@@ -1,6 +1,8 @@
 # Dashboard Backend
 
-React frontend lives in a sibling `CityEnergyAnalyst-GUI` checkout next to this repo (from the repository root, run `ls ../CityEnergyAnalyst-GUI` before assuming it is absent). This directory contains only the FastAPI + SocketIO backend.
+FastAPI + SocketIO backend for the CEA dashboard: it serves scenario data and tool metadata over REST, runs CEA scripts as background worker jobs, and streams job progress to clients. It contains no frontend code.
+
+The official React frontend is [CityEnergyAnalyst-GUI](https://github.com/architecture-building-systems/CityEnergyAnalyst-GUI), maintained by the same creators as CEA. To cross-check or edit frontend code, look for a local checkout first: try likely locations such as `../CityEnergyAnalyst-GUI` (relative to the repository root) and confirm with `git -C <path> remote -v`. If it is not there, ask the user for its location rather than searching the whole disk or assuming there is none.
 
 ## Startup, Logging & Architecture
 
