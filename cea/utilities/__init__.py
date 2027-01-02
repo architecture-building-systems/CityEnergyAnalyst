@@ -1,12 +1,12 @@
 
 
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Hashable, Iterable
 import os
 import string
 import sys
 from types import TracebackType
-from typing import Any, Self
+from typing import Any
 
 
 def remap(x: float, in_min: float, in_max: float, out_min: float, out_max: float) -> float:
@@ -64,7 +64,7 @@ class devnull(object):
     def __init__(self) -> None:
         self.stdout = sys.stdout
 
-    def __enter__(self) -> Self:
+    def __enter__(self) -> None:
         sys.stdout = self
 
     def __exit__(self, exc_type: type[BaseException] | None, exc_val: BaseException | None, exc_tb: TracebackType | None) -> None:
@@ -74,7 +74,7 @@ class devnull(object):
         pass
 
 
-def unique[T](sequence: Iterable[T]) -> list[T]:
+def unique[T: Hashable](sequence: Iterable[T]) -> list[T]:
     """
     Return only the unique elements in sequence, preserving order.
 
